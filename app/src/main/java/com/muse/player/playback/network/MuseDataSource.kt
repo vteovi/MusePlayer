@@ -217,11 +217,7 @@ class MuseDataSource(private val context: Context) : BaseDataSource(/* isNetwork
         bytesRemaining = C.LENGTH_UNSET.toLong()
     }
 
-    /**
-     * 返回真正打开后的地址。HTTP 跳转必须汇报跳转目标：Media3 解析 HLS / DASH 播放列表时，
-     * 会用这里的地址作为相对分片的基准，若仍返回原始地址，源站换 CDN 后分片会请求到错误域名导致播放失败。
-     */
-    override fun getUri(): Uri? = fallback?.uri ?: httpDataSource?.uri ?: uri
+    override fun getUri(): Uri? = uri
 
     class Factory(private val context: Context) : DataSource.Factory {
         override fun createDataSource(): DataSource = MuseDataSource(context)
