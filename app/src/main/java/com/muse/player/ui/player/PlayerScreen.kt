@@ -9,6 +9,8 @@ import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.graphics.Bitmap
+import android.os.Build
+import android.view.Surface
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.TypedValue
@@ -201,6 +203,30 @@ fun PlayerScreen(
 
     var controlsVisible by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
+    // 锁定屏幕前的方向，解锁时恢复
+    var orientationBeforeLock by remember { mutableStateOf(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) }
+
+    // 锁定屏幕时同时冻结方向：躺床上把手机倒过来，画面也不会跟着翻转
+    fun freezeOrientation() {
+        val act = activity ?: return
+        orientationBeforeLock = act.requestedOrientation
+        val rotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            act.display?.rotation ?: Surface.ROTATION_0
+        } else {
+            @Suppress("DEPRECATION")
+            act.windowManager.defaultDisplay.rotation
+        }
+        act.requestedOrientation = when (rotation) {
+            Surface.ROTATION_90 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            Surface.ROTATION_180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+            Surface.ROTATION_270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    fun unfreezeOrientation() {
+        activity?.requestedOrientation = orientationBeforeLock
+    }
     // 锁屏后解锁按钮只短暂显示，点击画面再唤出
     var lockHintVisible by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -312,9 +338,11 @@ fun PlayerScreen(
         state.currentUri,
         state.videoWidth,
         state.videoHeight,
-        manualOrientation
+        manualOrientation,
+        locked
     ) {
-        if (manualOrientation) return@LaunchedEffect
+        // 锁屏时方向已冻结，不再按设置改写
+        if (manualOrientation || locked) return@LaunchedEffect
         val act = activity ?: return@LaunchedEffect
         val next = when (settings.playerOrientation) {
             // 自动旋转：由方向传感器决定，忽略系统的旋转锁定
@@ -351,6 +379,7 @@ fun PlayerScreen(
 
     BackHandler(enabled = backHandlerEnabled) {
         if (locked) {
+            unfreezeOrientation()
             locked = false
             controlsVisible = true
         } else {
@@ -1108,6 +1137,7 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = {
+                            freezeOrientation()
                             locked = true
                             controlsVisible = false
                             lockHintVisible = true
@@ -1478,6 +1508,7 @@ fun PlayerScreen(
             ) {
                 IconButton(
                     onClick = {
+                        unfreezeOrientation()
                         locked = false
                         lockHintVisible = false
                         controlsVisible = true

@@ -730,7 +730,14 @@ fun LibraryScreen(
                                     entry = entry,
                                     video = videoByUri[entry.uri],
                                     onClick = { playHistory(entry, videoByUri[entry.uri], context) },
-                                    onRemove = { viewModel.removeHistory(entry.uri) }
+                                    onRemove = { viewModel.removeHistory(entry.uri) },
+                                    onLongClick = {
+                                        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        manager?.setPrimaryClip(
+                                            ClipData.newPlainText("MusePlayer", entry.uri)
+                                        )
+                                        Toast.makeText(context, "已复制播放地址", Toast.LENGTH_SHORT).show()
+                                    }
                                 )
                             }
                         }
