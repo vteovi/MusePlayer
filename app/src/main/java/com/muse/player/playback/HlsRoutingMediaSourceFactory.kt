@@ -21,9 +21,15 @@ class HlsRoutingMediaSourceFactory(
     private val hlsFactory: HlsMediaSource.Factory
 ) : MediaSourceFactory {
 
-    override fun createMediaSource(mediaItem: MediaItem): MediaSource =
-        if (isHls(mediaItem)) hlsFactory.createMediaSource(mediaItem)
-        else defaultFactory.createMediaSource(mediaItem)
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        if (!isHls(mediaItem)) return defaultFactory.createMediaSource(mediaItem)
+        // 直播窗口往往很短（有的源只有 3 个分片、约 30 秒），默认按 3 个分片宽度对齐直播边缘
+        // 会正好落在窗口起点，稍一卡顿就掉出窗口；这里靠近直播边缘一点
+        val withLiveConfig = mediaItem.buildUpon()
+            .setLiveConfiguration(LIVE_CONFIGURATION)
+            .build()
+        return hlsFactory.createMediaSource(withLiveConfig)
+    }
 
     override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSourceFactory {
         defaultFactory.setDrmSessionManagerProvider(provider)
@@ -44,5 +50,15 @@ class HlsRoutingMediaSourceFactory(
         if (configuration.mimeType == MimeTypes.APPLICATION_M3U8) return true
         val path = configuration.uri.path?.lowercase() ?: return false
         return path.endsWith(".m3u8") || path.endsWith(".m3u")
+    }
+
+    private companion object {
+        /** 距离直播边缘保留约 10 秒（1 个分片），窗口只有 30 秒时也不至于掉出窗口 */
+        val LIVE_CONFIGURATION: MediaItem.LiveConfiguration =
+            MediaItem.LiveConfiguration.Builder()
+                .setTargetOffsetMs(10_000)
+                .setMinPlaybackSpeed(0.95f)
+                .setMaxPlaybackSpeed(1.05f)
+                .build()
     }
 }

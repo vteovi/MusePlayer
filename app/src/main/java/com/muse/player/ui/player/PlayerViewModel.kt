@@ -108,6 +108,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val hlsRetriedUris = mutableSetOf<String>()
     private val softwareRetriedUris = mutableSetOf<String>()
 
+    // 直播掉出窗口后的自动恢复次数与上次时间，用于限制短时间内的恢复频率
+    private var liveRecoverCount = 0
+    private var lastLiveRecoverAt = 0L
+
     // 兼容引擎：Media3 解不出的格式交给 libVLC 软解。
     // 原生库体积很大，只有真的需要兜底时才初始化。
     private val vlcHolder = lazy {
@@ -126,6 +130,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (recoverBehindLiveWindow(error)) return
             if (retryAsSoftware(error)) return
             if (retryAsHls(error)) return
             if (switchToVlcOnDecodeError(error)) return
@@ -573,8 +578,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         vlc.setAspectRatio(ratio)
     }
 
-    /** 解码类错误：能识别出 10bit H.265 时给出明确原因，否则附带编码信息 */
-    private fun errorMessage(error: PlaybackException): String {
+    /**
+     * 直播窗口通常只有几十秒（这个源只有 3 个分片、约 30 秒），
+     * 卡顿或切后台后再回来，播放位置会掉出窗口，此时自动跳回最新位置继续播，不弹错误。
+     * 两分钟内最多自动恢复 5 次，避免网络彻底跟不上时无限循环。
+     */
+    private fun recoverBehindLiveWindow(error: PlaybackException): Boolean {
+        if (error.errorCode != PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) return false
+        val controller = player ?: return false
+        val now = System.currentTimeMillis()
+        if (now - lastLiveRecoverAt > 120_000L) liveRecoverCount = 0
+        if (liveRecoverCount >= 5) return false
+        liveRecoverCount++
+        lastLiveRecoverAt = now
+        _state.update { it.copy(error = null, isBuffering = true) }
+        controller.seekToDefaultPosition(controller.currentMediaItemIndex)
+        controller.prepare()
+        return true
+    }
+
+    /** 解码类错误：能识别出 10bit H.265 时给出明确原因，否则附带编码信息 */    private fun errorMessage(error: PlaybackException): String {
         val base = friendlyError(error)
         val decoding = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
             error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
