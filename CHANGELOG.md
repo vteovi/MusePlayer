@@ -3,6 +3,15 @@
 记录格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 未单独打标签的中间版本会并入其后的正式发布。
 
+## [2.6.44] - 2026-11-30
+
+### 新增
+- 播放失败弹窗新增「复制」按钮，可一键复制完整错误信息
+
+### 修复
+- 修复偶发的 `NullPointerException: DataSpec.isFlagSet` 播放失败：自定义数据源在未成功开始传输时也会结束传输，导致 Media3 内部拿到空 DataSpec
+- 复制错误信息不会被「发现播放链接」误判为可播放链接
+
 ## [2.6.43] - 2026-11-30
 
 ### 优化

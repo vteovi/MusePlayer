@@ -55,6 +55,8 @@ private val mediaExtensions = setOf(
 private fun candidateUrlFromClipboard(context: Context): String? {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     val clip = clipboard?.primaryClip?.takeIf { it.itemCount > 0 } ?: return null
+    // 应用自己复制的内容（如播放错误信息）不当作播放链接
+    if (clip.description?.label?.startsWith("MusePlayer") == true) return null
     val text = clip.getItemAt(0).coerceToText(context)?.toString() ?: return null
     val raw = playableUrlRegex.find(text)?.value ?: return null
     val url = raw.trimEnd('.', ',', ')', ']', '，', '。', '、', '）', '】')

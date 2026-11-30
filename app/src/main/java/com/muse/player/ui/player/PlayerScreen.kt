@@ -1,6 +1,8 @@
 package com.muse.player.ui.player
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -179,6 +181,9 @@ private fun subtitleTextSizeSp(size: Int): Float = when (size) {
     2 -> 22f
     else -> 27f
 }
+
+/** 播放错误信息复制到剪切板时使用的标签，避免被「发现播放链接」误判 */
+private const val ERROR_CLIP_LABEL = "MusePlayer 错误信息"
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1503,6 +1508,10 @@ fun PlayerScreen(
                 Spacer(Modifier.width(8.dp))
                 Text(error, color = Color.White, modifier = Modifier.padding(vertical = 12.dp))
                 Row {
+                    TextButton(onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText(ERROR_CLIP_LABEL, error))
+                    }) { Text("复制") }
                     TextButton(onClick = viewModel::retry) { Text("重试") }
                     TextButton(onClick = {
                         viewModel.saveProgress()

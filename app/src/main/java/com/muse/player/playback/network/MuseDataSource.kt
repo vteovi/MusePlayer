@@ -40,6 +40,8 @@ class MuseDataSource(private val context: Context) : BaseDataSource(/* isNetwork
     private var ftpStream: InputStream? = null
     private var httpDataSource: DefaultHttpDataSource? = null
     private var fallback: DataSource? = null
+    // 只有成功开始传输后才能结束传输，否则 BaseDataSource 会因内部 DataSpec 为空抛 NPE
+    private var opened = false
 
     // SMB/FTP 预读缓冲：播放器每次只要求 64KB，若不预读每个小块都要一次网络往返，
     // 高码率视频就会周期性喂不饱而卡顿。这里一次读 1MB，摊薄往返开销。
@@ -58,6 +60,7 @@ class MuseDataSource(private val context: Context) : BaseDataSource(/* isNetwork
             val length = delegate.open(dataSpec)
             // 记录跳转后的真实地址，HLS 解析相对分片时要用它作基准
             PlaylistRedirects.record(dataSpec.uri, delegate.uri)
+            opened = true
             transferStarted(dataSpec)
             return length
         }
@@ -74,6 +77,7 @@ class MuseDataSource(private val context: Context) : BaseDataSource(/* isNetwork
             throw e
         }
         transferStarted(dataSpec)
+        opened = true
         return bytesRemaining
     }
 
@@ -186,14 +190,17 @@ class MuseDataSource(private val context: Context) : BaseDataSource(/* isNetwork
             if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
                 bytesRemaining -= count
             }
-            bytesTransferred(count)
+            if (opened) bytesTransferred(count)
         }
         return count
     }
 
     override fun close() {
         closeQuietly()
-        transferEnded()
+        if (opened) {
+            opened = false
+            transferEnded()
+        }
     }
 
     private fun closeQuietly() {
