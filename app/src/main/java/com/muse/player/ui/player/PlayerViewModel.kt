@@ -131,6 +131,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun onPlayerError(error: PlaybackException) {
             if (recoverBehindLiveWindow(error)) return
+            if (retryHlsOnConnectionError(error)) return
             if (retryAsSoftware(error)) return
             if (retryAsHls(error)) return
             if (switchToVlcOnDecodeError(error)) return
@@ -682,6 +683,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         return true
     }
 
+    /**
+     * 直播连接类错误（源站换节点、节点短暂故障）时自动重新拉取播放列表：
+     * 重新请求原始地址会拿到一次新的跳转，有机会连到可用节点。
+     */
+    private fun retryHlsOnConnectionError(error: PlaybackException): Boolean {
+        val connectionError = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        if (!connectionError) return false
+        val controller = player ?: return false
+        val configuration = controller.currentMediaItem?.localConfiguration ?: return false
+        val isHls = configuration.mimeType == MimeTypes.APPLICATION_M3U8 ||
+            configuration.uri.path?.lowercase()?.let { it.endsWith(".m3u8") || it.endsWith(".m3u") } == true
+        if (!isHls) return false
+        val now = System.currentTimeMillis()
+        if (now - lastLiveRecoverAt > 60_000L) liveRecoverCount = 0
+        if (liveRecoverCount >= 2) return false
+        liveRecoverCount++
+        lastLiveRecoverAt = now
+        _state.update { it.copy(error = null, isBuffering = true) }
+        controller.seekToDefaultPosition(controller.currentMediaItemIndex)
+        controller.prepare()
+        return true
+    }
+
     /** 把错误码翻译成可读原因，网络类错误附带底层异常信息，便于判断是源站问题还是链接失效 */
     private fun friendlyError(error: PlaybackException): String {
         val reason = when (error.errorCode) {
@@ -708,7 +733,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             null
         }
-        return if (detail == null) "播放失败：$reason" else "播放失败：$reason（${detail.take(160)}）"
+        // 连接被拒多半是源站 CDN 节点故障或该端口被网络屏蔽，给出可操作的提示
+        val hint = if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) {
+            "，源站服务器或节点可能故障，可稍后重试或换一个源"
+        } else {
+            ""
+        }
+        return if (detail == null) "播放失败：$reason$hint" else "播放失败：$reason（${detail.take(160)}）$hint"
     }
 
     private fun refresh(player: Player) {
