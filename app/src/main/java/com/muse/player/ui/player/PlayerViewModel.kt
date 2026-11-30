@@ -169,7 +169,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         isBuffering = s.buffering,
                         positionMs = s.positionMs,
                         durationMs = s.durationMs.takeIf { d -> d > 0 } ?: it.durationMs,
-                        isLive = s.durationMs <= 0L,
+                        isLive = s.durationMs <= 0L || looksLikeLiveStream(_state.value.currentUri),
                         error = s.error ?: it.error
                     )
                 }
@@ -761,6 +761,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         switchToVlc()
     }
 
+    /** HLS 播放列表（.m3u8 / .m3u）视为直播：进度类手势会中断播放，需要禁用 */
+    private fun looksLikeLiveStream(uri: String?): Boolean {
+        if (uri == null || !uri.startsWith("http", ignoreCase = true)) return false
+        val path = uri.substringBefore('?').lowercase()
+        return path.endsWith(".m3u8") || path.endsWith(".m3u")
+    }
+
     private fun refresh(player: Player) {
         // 兼容引擎接管后，Media3 的状态不再代表真实播放进度
         if (usingVlc) return
@@ -818,7 +825,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 speed = player.playbackParameters.speed,
                 repeatMode = player.repeatMode,
                 shuffleEnabled = player.shuffleModeEnabled,
-                isLive = player.isCurrentMediaItemLive,
+                // 时间轴未就绪时 isLive 可能还是 false；HLS 直播源一律按直播处理
+                isLive = player.isCurrentMediaItemLive ||
+                    looksLikeLiveStream(newUri) ||
+                    (newUri.startsWith("http", ignoreCase = true) && duration <= 0L),
                 audioTracks = audioTracks,
                 subtitleTracks = subtitleTracks,
                 subtitlesAvailable = !textDisabled && subtitleTracks.any { it.selected },

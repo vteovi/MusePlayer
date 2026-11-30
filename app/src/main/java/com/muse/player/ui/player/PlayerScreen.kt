@@ -763,10 +763,11 @@ fun PlayerScreen(
                                 accDx += dragAmount.x
                                 accDy += dragAmount.y
                                 if (dragMode == 0) {
+                                    val horizontal = abs(accDx) > 24f && abs(accDx) > abs(accDy)
                                     dragMode = when {
-                                        // 直播拖动进度会中断播放，横滑不进入进度模式
-                                        abs(accDx) > 24f && abs(accDx) > abs(accDy) &&
-                                            !viewModel.state.value.isLive -> 3
+                                        // 直播拖动进度会中断播放，横滑直接忽略
+                                        horizontal && viewModel.state.value.isLive -> -1
+                                        horizontal -> 3
                                         abs(accDy) > 24f -> 1
                                         else -> 0
                                     }
