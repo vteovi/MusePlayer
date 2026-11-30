@@ -56,6 +56,8 @@ class MuseDataSource(private val context: Context) : BaseDataSource(/* isNetwork
             val delegate = DefaultDataSource.Factory(context, httpDataSourceFactory()).createDataSource()
             fallback = delegate
             val length = delegate.open(dataSpec)
+            // 记录跳转后的真实地址，HLS 解析相对分片时要用它作基准
+            PlaylistRedirects.record(dataSpec.uri, delegate.uri)
             transferStarted(dataSpec)
             return length
         }

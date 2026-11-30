@@ -230,20 +230,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (!(entry.isNetwork && NetworkTitles.isPlaceholder(entry.title))) {
             metadata.setTitle(entry.title)
         }
-        var playUri = entry.uri
-        var networkMime: String? = null
-        if (entry.isNetwork) {
-            networkMime = inferMimeType(entry.uri) ?: if (probeMime) probeMimeType(entry.uri) else null
-            // 播放列表里的分片多为相对路径，播放器按传入地址解析；源站若把播放列表跳到别的 CDN，
-            // 分片就会拼到跳转前的域名上而播不了，所以起播前先把跳转链走完，用最终地址播放
-            if (networkMime == MimeTypes.APPLICATION_M3U8 || networkMime == MimeTypes.APPLICATION_MPD) {
-                playUri = resolvePlaylistRedirect(entry.uri)
-            }
-        }
         val builder = MediaItem.Builder()
-            .setUri(playUri)
+            .setUri(entry.uri)
             .setMediaMetadata(metadata.build())
-        networkMime?.let { builder.setMimeType(it) }
+
+        if (entry.isNetwork) {
+            val mime = inferMimeType(entry.uri) ?: if (probeMime) probeMimeType(entry.uri) else null
+            mime?.let { builder.setMimeType(it) }
+        }
 
         val subtitlePaths = LinkedHashSet<String>()
         if (SettingsRepository.state.value.autoSubtitles) {
@@ -340,42 +334,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         } catch (_: Throwable) {
             null
         }
-    }
-
-    /**
-     * 手动跟随播放列表地址的 HTTP 跳转并返回最终地址。
-     * HLS / DASH 播放列表内部引用的分片多为相对路径，播放器会按最初传入的地址解析，
-     * 源站把播放列表跳到其它 CDN 后分片地址会拼错，因此先自己把跳转链走完。
-     */
-    private fun resolvePlaylistRedirect(url: String): String {
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return url
-        var current = url
-        repeat(5) {
-            val connection = try {
-                (URL(current).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = false
-                    requestMethod = "GET"
-                    connectTimeout = 5_000
-                    readTimeout = 5_000
-                    setRequestProperty("User-Agent", MuseDataSource.USER_AGENT)
-                    // 只需要响应头，不下载播放列表正文
-                    setRequestProperty("Range", "bytes=0-0")
-                }
-            } catch (_: Throwable) {
-                return url
-            }
-            try {
-                val code = connection.responseCode
-                val location = connection.getHeaderField("Location")
-                if (code !in 300..399 || location.isNullOrBlank()) return current
-                current = URL(URL(current), location).toString()
-            } catch (_: Throwable) {
-                return current
-            } finally {
-                runCatching { connection.disconnect() }
-            }
-        }
-        return current
     }
 
     private fun detectMimeType(contentType: String, head: ByteArray, length: Int): String? {

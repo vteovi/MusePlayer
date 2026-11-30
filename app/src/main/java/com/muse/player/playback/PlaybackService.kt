@@ -13,10 +13,12 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -26,6 +28,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.muse.player.data.HistoryRepository
 import com.muse.player.data.SettingsRepository
 import com.muse.player.playback.network.MuseDataSource
+import com.muse.player.playback.network.RedirectAwarePlaylistParserFactory
 import com.muse.player.playback.network.SchemeRoutingDataSourceFactory
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -160,6 +163,11 @@ class PlaybackService : MediaSessionService() {
         super.onUpdateNotification(session, startInForegroundRequired)
     }
 
+    /** HLS 数据源：直连（不走磁盘缓存），并启用跳转感知的播放列表解析 */
+    private fun buildHlsFactory(upstream: DataSource.Factory): HlsMediaSource.Factory =
+        HlsMediaSource.Factory(upstream)
+            .setPlaylistParserFactory(RedirectAwarePlaylistParserFactory())
+
     private fun buildPlayer(): ExoPlayer {
         val upstream = MuseDataSource.Factory(this)
         val cached = CacheDataSource.Factory()
@@ -167,12 +175,11 @@ class PlaybackService : MediaSessionService() {
             .setUpstreamDataSourceFactory(upstream)
             // 缓存读写异常时自动回退到直连，避免缓存损坏导致无法播放
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val defaultFactory = DefaultMediaSourceFactory(SchemeRoutingDataSourceFactory(upstream, cached))
+            // 关闭“解封装阶段解析字幕”，改回解码器解析，以便叠加字幕时间偏移
+            .experimentalParseSubtitlesDuringExtraction(false)
         return ExoPlayer.Builder(this)
-        .setMediaSourceFactory(
-            DefaultMediaSourceFactory(SchemeRoutingDataSourceFactory(upstream, cached))
-                // 关闭“解封装阶段解析字幕”，改回解码器解析，以便叠加字幕时间偏移
-                .experimentalParseSubtitlesDuringExtraction(false)
-        )
+        .setMediaSourceFactory(HlsRoutingMediaSourceFactory(defaultFactory, buildHlsFactory(upstream)))
         .setRenderersFactory(buildRenderersFactory())
         // 调整缓冲策略：局域网拖动后尽快恢复播放，并保留最近 15 秒已下载数据
         .setLoadControl(
