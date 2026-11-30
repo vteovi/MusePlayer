@@ -112,6 +112,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var liveRecoverCount = 0
     private var lastLiveRecoverAt = 0L
 
+    // 因为音频解码不支持而切到 libVLC 的地址，避免反复切换
+    private val vlcAudioFallbackUris = mutableSetOf<String>()
+
     // 兼容引擎：Media3 解不出的格式交给 libVLC 软解。
     // 原生库体积很大，只有真的需要兜底时才初始化。
     private val vlcHolder = lazy {
@@ -742,9 +745,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         return if (detail == null) "播放失败：$reason$hint" else "播放失败：$reason（${detail.take(160)}）$hint"
     }
 
+    /**
+     * 有音轨但设备解不了时会静音播放、不报错（典型是 MPEG-1 Layer II 音频，很多机型没有对应解码器）。
+     * 这种时候自动切到内置 FFmpeg 的 libVLC，画面和声音就都正常了。
+     */
+    private fun maybeSwitchToVlcForUnsupportedAudio(player: Player) {
+        if (usingVlc || !VlcEngine.SUPPORTED) return
+        if (player.playbackState != Player.STATE_READY) return
+        val audioGroups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (audioGroups.isEmpty() || audioGroups.any { it.isSupported }) return
+        val uri = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
+        if (!vlcAudioFallbackUris.add(uri)) return
+        switchToVlc()
+    }
+
     private fun refresh(player: Player) {
         // 兼容引擎接管后，Media3 的状态不再代表真实播放进度
         if (usingVlc) return
+        maybeSwitchToVlcForUnsupportedAudio(player)
         val audioTracks = mutableListOf<TrackOption>()
         val subtitleTracks = mutableListOf<TrackOption>()
         player.currentTracks.groups.forEach { group ->
