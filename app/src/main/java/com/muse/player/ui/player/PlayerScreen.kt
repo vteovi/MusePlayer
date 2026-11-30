@@ -287,17 +287,20 @@ fun PlayerScreen(
     val cycleOrientation: () -> Unit = {
         manualOrientation = true
         val current = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        // 用 SENSOR_* 而不是固定的 LANDSCAPE / PORTRAIT：锁定横竖屏后画面仍随手机方向翻转
         val next = when (current) {
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            else -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
         activity?.requestedOrientation = next
         gestureHint = GestureHint(
             GestureType.INFO,
             when (next) {
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> "锁定横屏"
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> "锁定竖屏"
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE -> "锁定横屏"
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT -> "锁定竖屏"
                 else -> "自动旋转"
             }
         )
