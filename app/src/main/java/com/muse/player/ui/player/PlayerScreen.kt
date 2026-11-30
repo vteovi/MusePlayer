@@ -595,14 +595,19 @@ fun PlayerScreen(
                                         )
                                     }
                                     offset.x < width / 2f -> {
-                                        val seconds = SettingsRepository.state.value.doubleTapSeekSeconds
-                                        viewModel.seekBy(-seconds * 1000L)
-                                        gestureHint = GestureHint(GestureType.INFO, "后退 $seconds 秒")
+                                        // 直播不能快退，否则会掉出直播窗口导致中断
+                                        if (!viewModel.state.value.isLive) {
+                                            val seconds = SettingsRepository.state.value.doubleTapSeekSeconds
+                                            viewModel.seekBy(-seconds * 1000L)
+                                            gestureHint = GestureHint(GestureType.INFO, "后退 $seconds 秒")
+                                        }
                                     }
                                     else -> {
-                                        val seconds = SettingsRepository.state.value.doubleTapSeekSeconds
-                                        viewModel.seekBy(seconds * 1000L)
-                                        gestureHint = GestureHint(GestureType.INFO, "前进 $seconds 秒")
+                                        if (!viewModel.state.value.isLive) {
+                                            val seconds = SettingsRepository.state.value.doubleTapSeekSeconds
+                                            viewModel.seekBy(seconds * 1000L)
+                                            gestureHint = GestureHint(GestureType.INFO, "前进 $seconds 秒")
+                                        }
                                     }
                                 }
                             }
@@ -759,7 +764,9 @@ fun PlayerScreen(
                                 accDy += dragAmount.y
                                 if (dragMode == 0) {
                                     dragMode = when {
-                                        abs(accDx) > 24f && abs(accDx) > abs(accDy) -> 3
+                                        // 直播拖动进度会中断播放，横滑不进入进度模式
+                                        abs(accDx) > 24f && abs(accDx) > abs(accDy) &&
+                                            !viewModel.state.value.isLive -> 3
                                         abs(accDy) > 24f -> 1
                                         else -> 0
                                     }

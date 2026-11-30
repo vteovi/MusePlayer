@@ -61,6 +61,7 @@ data class PlayerUiState(
     val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val isLive: Boolean = false,
     val hasPrev: Boolean = false,
     val hasNext: Boolean = false,
     val speed: Float = 1f,
@@ -168,6 +169,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         isBuffering = s.buffering,
                         positionMs = s.positionMs,
                         durationMs = s.durationMs.takeIf { d -> d > 0 } ?: it.durationMs,
+                        isLive = s.durationMs <= 0L,
                         error = s.error ?: it.error
                     )
                 }
@@ -816,6 +818,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 speed = player.playbackParameters.speed,
                 repeatMode = player.repeatMode,
                 shuffleEnabled = player.shuffleModeEnabled,
+                isLive = player.isCurrentMediaItemLive,
                 audioTracks = audioTracks,
                 subtitleTracks = subtitleTracks,
                 subtitlesAvailable = !textDisabled && subtitleTracks.any { it.selected },
