@@ -123,6 +123,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
     private val vlc: VlcEngine by vlcHolder
     private var usingVlc = false
+    // 刷新字幕等内部定位期间，暂不显示缓冲转圈
+    private var suppressBufferingUntil = 0L
     // 兼容引擎已应用的字幕字号，设置变化时重新打开当前媒体
     private var appliedSubtitleSize = SettingsRepository.state.value.subtitleSize
 
@@ -817,7 +819,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     ?: entries.getOrNull(player.currentMediaItemIndex)?.title
                     ?: "",
                 isPlaying = player.isPlaying,
-                isBuffering = player.playbackState == Player.STATE_BUFFERING,
+                isBuffering = player.playbackState == Player.STATE_BUFFERING &&
+                    android.os.SystemClock.elapsedRealtime() >= suppressBufferingUntil,
                 positionMs = player.currentPosition.coerceAtLeast(0),
                 durationMs = duration,
                 hasPrev = player.hasPreviousMediaItem(),
@@ -987,7 +990,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** 手动调节字幕时间点：正数让字幕更晚出现，负数更早 */
-    fun setSubtitleDelay(delayMs: Long) {
+    fun setSubtitleDelay(delayMs: Long, applyNow: Boolean = true) {
         val ms = delayMs.coerceIn(-10_000L, 10_000L)
         if (ms == _state.value.subtitleDelayMs) return
         SubtitleOffset.offsetMs = ms
@@ -996,8 +999,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             vlc.setSubtitleDelay(ms)
             return
         }
-        // Media3 需要重新解码当前字幕，微调 1ms 再定位，确保一定会触发重新解码
+        if (applyNow) refreshSubtitleTiming()
+    }
+
+    /**
+     * Media3 只有在重新解码当前字幕时才会用上新的偏移量。
+     * 拖动调节时先只记录，松手后调用这里统一定位一次，避免反复跳转造成画面暂停与缓冲转圈。
+     */
+    fun refreshSubtitleTiming() {
         player?.let { controller ->
+            // 这次定位只为刷新字幕，短时间内的缓冲状态不显示转圈
+            suppressBufferingUntil = android.os.SystemClock.elapsedRealtime() + 800
             controller.seekTo((controller.currentPosition + 1).coerceAtLeast(0L))
         }
     }

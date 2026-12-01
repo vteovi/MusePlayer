@@ -1259,6 +1259,7 @@ fun PlayerScreen(
                                     awaitEachGesture {
                                         val down = awaitFirstDown()
                                         barPinned = true
+                                        var adjusted = false
                                         try {
                                             var moved = false
                                             var released = false
@@ -1306,7 +1307,8 @@ fun PlayerScreen(
                                                             (viewModel.state.value.subtitleDelayMs +
                                                                 (step - lastStep) * 500L)
                                                                 .coerceIn(-10_000L, 10_000L)
-                                                        viewModel.setSubtitleDelay(delay)
+                                                        viewModel.setSubtitleDelay(delay, applyNow = false)
+                                                        adjusted = true
                                                         gestureHint = GestureHint(
                                                             GestureType.INFO,
                                                             "字幕偏移：${formatDelay(delay)}"
@@ -1320,6 +1322,8 @@ fun PlayerScreen(
                                         } finally {
                                             barPinned = false
                                             gestureHint = null
+                                            // 松手后统一刷新一次字幕，避免拖动过程中反复跳转导致画面暂停、转圈
+                                            if (adjusted) viewModel.refreshSubtitleTiming()
                                         }
                                     }
                                 }
