@@ -64,7 +64,8 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
-    onOpenAbout: () -> Unit
+    onOpenAbout: () -> Unit,
+    onOpenShortcuts: () -> Unit
 ) {
     val settings by SettingsRepository.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -258,6 +259,12 @@ fun SettingsScreen(
                 subtitle = "横屏视频锁横屏、竖屏视频锁竖屏，播放时自动切换",
                 selected = settings.playerOrientation == 2,
                 onClick = { SettingsRepository.setPlayerOrientation(2) }
+            )
+
+            ActionRow(
+                title = "长按与手势快捷操作",
+                subtitle = "查看画面手势、播放按钮长按、列表长按等快捷操作说明",
+                onClick = onOpenShortcuts
             )
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))

@@ -80,6 +80,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -142,6 +143,7 @@ import androidx.media3.ui.PlayerView
 import com.muse.player.R
 import com.muse.player.data.SettingsRepository
 import com.muse.player.data.ZoomRepository
+import com.muse.player.ui.shortcuts.ShortcutsSheet
 import com.muse.player.util.SeekPreviewLoader
 import com.muse.player.util.formatDuration
 import org.videolan.libvlc.util.VLCVideoLayout
@@ -266,6 +268,7 @@ fun PlayerScreen(
     var showAudioSheet by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var showAspectSheet by remember { mutableStateOf(false) }
+    var showShortcutsSheet by remember { mutableStateOf(false) }
     var surfaceRotation by remember { mutableIntStateOf(0) }
     var showCustomRatioDialog by remember { mutableStateOf(false) }
     val settings by SettingsRepository.state.collectAsStateWithLifecycle()
@@ -1027,6 +1030,9 @@ fun PlayerScreen(
                     ) {
                         Icon(Icons.Rounded.ScreenRotation, "屏幕方向", tint = Color.White)
                     }
+                    IconButton(onClick = { showShortcutsSheet = true }) {
+                        Icon(Icons.Rounded.TouchApp, "快捷操作说明", tint = Color.White)
+                    }
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Rounded.SettingsIcon, "设置", tint = Color.White)
                     }
@@ -1727,6 +1733,11 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+
+    // 快捷操作说明
+    if (showShortcutsSheet) {
+        ShortcutsSheet(onDismiss = { showShortcutsSheet = false })
     }
 
     // 自定义画面比例

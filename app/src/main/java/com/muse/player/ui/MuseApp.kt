@@ -30,6 +30,7 @@ import com.muse.player.ui.library.LibraryViewModel
 import com.muse.player.ui.network.NetworkViewModel
 import com.muse.player.ui.player.PlayerLauncher
 import com.muse.player.ui.settings.SettingsScreen
+import com.muse.player.ui.shortcuts.ShortcutsScreen
 import com.muse.player.util.NetworkTitles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -225,8 +226,12 @@ fun MuseApp() {
         composable("settings") {
             SettingsScreen(
                 onBack = { navController.popBackStack() },
-                onOpenAbout = { navController.navigate("about") }
+                onOpenAbout = { navController.navigate("about") },
+                onOpenShortcuts = { navController.navigate("shortcuts") }
             )
+        }
+        composable("shortcuts") {
+            ShortcutsScreen(onBack = { navController.popBackStack() })
         }
         composable("about") {
             AboutScreen(onBack = { navController.popBackStack() })

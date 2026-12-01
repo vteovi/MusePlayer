@@ -34,6 +34,7 @@ import com.muse.player.data.SettingsRepository
 import com.muse.player.playback.PlaybackService
 import com.muse.player.ui.about.AboutScreen
 import com.muse.player.ui.settings.SettingsScreen
+import com.muse.player.ui.shortcuts.ShortcutsScreen
 import com.muse.player.ui.theme.MuseTheme
 import com.muse.player.util.NetworkTitles
 
@@ -95,13 +96,16 @@ class PlayerActivity : ComponentActivity() {
                     when (overlay) {
                         1 -> SettingsScreen(
                             onBack = { overlay = 0 },
-                            onOpenAbout = { overlay = 2 }
+                            onOpenAbout = { overlay = 2 },
+                            onOpenShortcuts = { overlay = 3 }
                         )
 
                         2 -> AboutScreen(onBack = { overlay = 1 })
+
+                        3 -> ShortcutsScreen(onBack = { overlay = 1 })
                     }
                     BackHandler(enabled = overlay != 0) {
-                        overlay = if (overlay == 2) 1 else 0
+                        overlay = if (overlay == 2 || overlay == 3) 1 else 0
                     }
                 }
             }
