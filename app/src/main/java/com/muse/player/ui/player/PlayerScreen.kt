@@ -22,8 +22,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -188,7 +190,7 @@ private fun subtitleTextSizeSp(size: Int): Float = when (size) {
 private const val ERROR_CLIP_LABEL = "MusePlayer 错误信息"
 
 @androidx.annotation.OptIn(UnstableApi::class)
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun PlayerScreen(
     viewModel: PlayerViewModel,
@@ -1005,7 +1007,24 @@ fun PlayerScreen(
                     }) {
                         Icon(Icons.Rounded.PictureInPictureAlt, "画中画", tint = Color.White)
                     }
-                    IconButton(onClick = cycleOrientation) {
+                    // 点按切换屏幕方向；长按交换宽高（仅旋转画面）
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = cycleOrientation,
+                                onLongClick = {
+                                    val rotate = surfaceRotation % 180 == 0
+                                    surfaceRotation = if (rotate) 90 else 0
+                                    gestureHint = GestureHint(
+                                        GestureType.INFO,
+                                        if (rotate) "已交换宽高，仅旋转画面" else "已恢复画面方向"
+                                    )
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(Icons.Rounded.ScreenRotation, "屏幕方向", tint = Color.White)
                     }
                     IconButton(onClick = onOpenSettings) {
@@ -1701,10 +1720,6 @@ fun PlayerScreen(
                 }
                 SheetOption("自定义比例…", state.aspectMode == 9) {
                     showCustomRatioDialog = true
-                }
-                SheetOption("交换宽高（仅旋转画面）", surfaceRotation % 180 != 0) {
-                    surfaceRotation = if (surfaceRotation % 180 == 0) 90 else 0
-                    showAspectSheet = false
                 }
                 SheetOption("重置缩放", false) {
                     zoom = 1f
