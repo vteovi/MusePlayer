@@ -16,7 +16,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -115,24 +114,6 @@ fun ShortcutsScreen(onBack: () -> Unit) {
                 .padding(innerPadding)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-        )
-    }
-}
-
-/** 播放页内使用的底部弹窗版本 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ShortcutsSheet(onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Text(
-            text = "长按与手势快捷操作",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-        )
-        ShortcutsContent(
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 8.dp)
         )
     }
 }
