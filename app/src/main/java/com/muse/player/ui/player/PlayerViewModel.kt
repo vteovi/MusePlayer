@@ -176,7 +176,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         isBuffering = s.buffering,
                         positionMs = s.positionMs,
                         durationMs = s.durationMs.takeIf { d -> d > 0 } ?: it.durationMs,
-                        isLive = s.durationMs <= 0L || looksLikeLiveStream(_state.value.currentUri),
+                        // VLC 拿不到时长说明是直播；能拿到时长就是可拖动的点播文件
+                        isLive = s.durationMs <= 0L,
                         error = s.error ?: it.error
                     )
                 }
@@ -904,10 +905,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 speed = player.playbackParameters.speed,
                 repeatMode = player.repeatMode,
                 shuffleEnabled = player.shuffleModeEnabled,
-                // 时间轴未就绪时 isLive 可能还是 false；HLS 直播源一律按直播处理
+                // 时间轴未就绪时 isLive 可能还是 false，HLS 地址在拿到时长前按直播处理；
+                // 拿到时长说明是可拖动的点播切片，恢复进度手势
                 isLive = player.isCurrentMediaItemLive ||
-                    looksLikeLiveStream(newUri) ||
-                    (newUri.startsWith("http", ignoreCase = true) && duration <= 0L),
+                    (looksLikeLiveStream(newUri) && duration <= 0L),
                 audioTracks = audioTracks,
                 subtitleTracks = subtitleTracks,
                 subtitlesAvailable = !textDisabled && subtitleTracks.any { it.selected },
