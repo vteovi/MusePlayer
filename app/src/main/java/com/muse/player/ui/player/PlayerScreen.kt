@@ -473,7 +473,7 @@ fun PlayerScreen(
     LaunchedEffect(gestureHint) {
         val current = gestureHint
         if (current != null && current.type == GestureType.INFO) {
-            delay(1200)
+            delay(700)
             if (gestureHint == current) gestureHint = null
         }
     }
