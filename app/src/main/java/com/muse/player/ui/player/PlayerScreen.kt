@@ -1316,10 +1316,12 @@ fun PlayerScreen(
                                                     if (up) break
                                                     val step = (accDx / stepPx).toInt()
                                                     if (step != lastStep) {
+                                                        // 始终以当前基准为中心 ±10 秒调节
+                                                        val base = viewModel.state.value.subtitleDelayBaseMs
                                                         val delay =
                                                             (viewModel.state.value.subtitleDelayMs +
                                                                 (step - lastStep) * 500L)
-                                                                .coerceIn(-10_000L, 10_000L)
+                                                                .coerceIn(base - 10_000L, base + 10_000L)
                                                         viewModel.setSubtitleDelay(delay, applyNow = false)
                                                         adjusted = true
                                                         gestureHint = GestureHint(
@@ -1689,7 +1691,9 @@ fun PlayerScreen(
                 SubtitleSizeOptions()
                 SubtitleDelayOptions(
                     delayMs = state.subtitleDelayMs,
-                    onDelayChange = viewModel::setSubtitleDelay
+                    baseMs = state.subtitleDelayBaseMs,
+                    onDelayChange = viewModel::setSubtitleDelay,
+                    onBaseChange = viewModel::setSubtitleDelayBase
                 )
             }
         }
@@ -2248,14 +2252,20 @@ private fun SubtitleSizeOptions() {
 
 /** 字幕时间点微调：正数让字幕更晚出现，负数更早 */
 @Composable
-private fun SubtitleDelayOptions(delayMs: Long, onDelayChange: (Long) -> Unit) {
+private fun SubtitleDelayOptions(
+    delayMs: Long,
+    baseMs: Long,
+    onDelayChange: (Long) -> Unit,
+    onBaseChange: (Long) -> Unit
+) {
     // 拖动时只更新滑块的临时值，松手后再应用（Media3 应用偏移需要重新定位解码）
     var sliderSeconds by remember(delayMs) { mutableFloatStateOf(delayMs / 1000f) }
     val previewMs = (sliderSeconds * 1000f).roundToInt().toLong()
-    // 手动输入：显示当前偏移秒数，点「应用」后生效，之后长按字幕按钮滑动在此基础上继续调整
-    var manualText by remember(delayMs) { mutableStateOf(formatSecondsInput(delayMs)) }
+    // 手动输入的基准值：滑块与长按滑动都在基准 ±10 秒内调节
+    val baseSeconds = baseMs / 1000f
+    var manualText by remember(baseMs) { mutableStateOf(formatSecondsInput(baseMs)) }
     val manualMs = manualText.trim().toFloatOrNull()?.times(1000f)?.roundToInt()?.toLong()
-    val manualValid = manualMs != null && manualMs != delayMs
+    val manualValid = manualMs != null && manualMs != baseMs
 
     Column(
         modifier = Modifier
@@ -2272,22 +2282,23 @@ private fun SubtitleDelayOptions(delayMs: Long, onDelayChange: (Long) -> Unit) {
                 text = formatSubtitleDelay(previewMs),
                 style = MaterialTheme.typography.titleSmall
             )
-            if (delayMs != 0L) {
-                TextButton(onClick = { onDelayChange(0L) }) {
+            if (delayMs != baseMs) {
+                TextButton(onClick = { onDelayChange(baseMs) }) {
                     Text("重置")
                 }
             }
         }
         Slider(
-            value = sliderSeconds,
+            value = sliderSeconds.coerceIn(baseSeconds - 10f, baseSeconds + 10f),
             onValueChange = { sliderSeconds = (it * 10f).roundToInt() / 10f },
             onValueChangeFinished = {
                 onDelayChange((sliderSeconds * 1000f).roundToInt().toLong())
             },
-            valueRange = -10f..10f
+            valueRange = (baseSeconds - 10f)..(baseSeconds + 10f)
         )
         Text(
-            text = "左右拖动调节，松手生效；字幕偏早选正数，偏晚选负数",
+            text = "以基准 ${formatSubtitleDelay(baseMs)} 为中心，上下 10 秒内拖动，松手生效；" +
+                "字幕偏早选正数，偏晚选负数",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -2300,9 +2311,9 @@ private fun SubtitleDelayOptions(delayMs: Long, onDelayChange: (Long) -> Unit) {
             OutlinedTextField(
                 value = manualText,
                 onValueChange = { manualText = it },
-                label = { Text("手动输入偏移") },
+                label = { Text("手动输入基准") },
                 suffix = { Text("秒") },
-                placeholder = { Text("如 1.2 / -0.5") },
+                placeholder = { Text("如 30 / -0.5") },
                 // 数字键盘没有负号，用 ± 切换正负
                 trailingIcon = {
                     Text(
@@ -2326,11 +2337,11 @@ private fun SubtitleDelayOptions(delayMs: Long, onDelayChange: (Long) -> Unit) {
             Spacer(Modifier.width(8.dp))
             TextButton(
                 enabled = manualValid,
-                onClick = { manualMs?.let { onDelayChange(it) } }
+                onClick = { manualMs?.let(onBaseChange) }
             ) { Text("应用") }
         }
         Text(
-            text = "输入秒数后点应用；之后长按字幕按钮左右滑动，会在这个数值上继续调整",
+            text = "输入基准秒数后点应用；之后滑块与长按字幕按钮左右滑动，都只在这个基准的上下 10 秒内加减",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp)

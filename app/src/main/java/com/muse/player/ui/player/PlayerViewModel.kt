@@ -74,6 +74,8 @@ data class PlayerUiState(
     val speed: Float = 1f,
     // 字幕时间偏移（毫秒），正数表示字幕延后出现
     val subtitleDelayMs: Long = 0L,
+    // 手动输入的字幕偏移基准（毫秒），滑块与长按滑动在此基准 ±10 秒内调节
+    val subtitleDelayBaseMs: Long = 0L,
     val aspectMode: Int = 0,
     // 自定义比例模式（9）下该视频使用的宽高
     val customAspectWidth: Int = 0,
@@ -245,7 +247,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             // 新播放任务从零开始，字幕偏移不跨视频沿用
             SubtitleOffset.offsetMs = 0L
             pendingSubtitleLabel = null
-            _state.update { it.copy(subtitleDelayMs = 0L) }
+            _state.update { it.copy(subtitleDelayMs = 0L, subtitleDelayBaseMs = 0L) }
             val items = withContext(Dispatchers.IO) {
                 queue.mapIndexed { i, entry -> buildMediaItem(entry, probeMime = i == playIndex) }
             }
@@ -1111,9 +1113,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(speed = speed) }
     }
 
-    /** 手动调节字幕时间点：正数让字幕更晚出现，负数更早 */
+    /** 手动调节字幕时间点：正数让字幕更晚出现，负数更早；在基准值的 ±10 秒内调节 */
     fun setSubtitleDelay(delayMs: Long, applyNow: Boolean = true) {
-        val ms = delayMs.coerceIn(-10_000L, 10_000L)
+        val base = _state.value.subtitleDelayBaseMs
+        val ms = delayMs.coerceIn(base - 10_000L, base + 10_000L)
         if (ms == _state.value.subtitleDelayMs) return
         SubtitleOffset.offsetMs = ms
         _state.update { it.copy(subtitleDelayMs = ms) }
@@ -1122,6 +1125,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         if (applyNow) refreshSubtitleTiming()
+    }
+
+    /** 手动输入字幕偏移基准值，滑块与长按滑动都在基准 ±10 秒内调节 */
+    fun setSubtitleDelayBase(baseMs: Long) {
+        val base = baseMs.coerceIn(-300_000L, 300_000L)
+        SubtitleOffset.offsetMs = base
+        _state.update { it.copy(subtitleDelayBaseMs = base, subtitleDelayMs = base) }
+        if (usingVlc) {
+            vlc.setSubtitleDelay(base)
+            return
+        }
+        refreshSubtitleTiming()
     }
 
     /**
