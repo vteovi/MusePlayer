@@ -874,7 +874,17 @@ fun PlayerScreen(
                             },
                             onDragEnd = {
                                 when (dragMode) {
-                                    3 -> viewModel.seekTo(seekTarget())
+                                    3 -> {
+                                        val target = seekTarget()
+                                        viewModel.seekTo(target)
+                                        // 松手后改成自动消失的提示，否则时间会一直留在画面中间
+                                        gestureHint = GestureHint(
+                                            GestureType.INFO,
+                                            "${formatDuration(target)} / " +
+                                                formatDuration(viewModel.state.value.durationMs)
+                                        )
+                                    }
+
                                     -2 -> gestureHint = GestureHint(GestureType.INFO, "已取消跳转")
                                     else -> gestureHint = null
                                 }
