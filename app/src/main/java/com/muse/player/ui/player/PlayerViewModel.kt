@@ -25,6 +25,9 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.muse.player.data.AspectRepository
 import com.muse.player.data.HistoryRepository
+import com.muse.player.data.OnlineSubtitle
+import com.muse.player.data.OnlineSubtitleSource
+import com.muse.player.data.OnlineSubtitles
 import com.muse.player.data.PlayEntry
 import com.muse.player.data.SettingsRepository
 import com.muse.player.data.SubtitleFinder
@@ -47,6 +50,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
@@ -70,6 +74,8 @@ data class PlayerUiState(
     val speed: Float = 1f,
     // 字幕时间偏移（毫秒），正数表示字幕延后出现
     val subtitleDelayMs: Long = 0L,
+    // 手动输入的字幕偏移基准（毫秒），滑块与长按滑动在此基准 ±10 秒内调节
+    val subtitleDelayBaseMs: Long = 0L,
     val aspectMode: Int = 0,
     // 自定义比例模式（9）下该视频使用的宽高
     val customAspectWidth: Int = 0,
@@ -91,6 +97,11 @@ data class PlayerUiState(
     val decoderRestart: Int = 0,
     // 0 = Media3（系统解码器），1 = libVLC（内置 FFmpeg 软解）
     val engine: Int = 0,
+    // 在线字幕搜索结果与状态
+    val onlineSubtitles: List<OnlineSubtitle> = emptyList(),
+    val onlineSubtitleLoading: Boolean = false,
+    val onlineSubtitleDownloading: Boolean = false,
+    val onlineSubtitleError: String? = null,
     val error: String? = null
 )
 
@@ -107,6 +118,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingStart: PendingStart? = null
     private var ticker: Job? = null
     private var startJob: Job? = null
+    private var onlineSearchJob: Job? = null
+    // 刚添加的外挂字幕，等轨道加载完成后强制选中
+    private var pendingSubtitleLabel: String? = null
     private var tickCount = 0
     private var entries: List<PlayEntry> = emptyList()
 
@@ -232,7 +246,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             this@PlayerViewModel.entries = queue
             // 新播放任务从零开始，字幕偏移不跨视频沿用
             SubtitleOffset.offsetMs = 0L
-            _state.update { it.copy(subtitleDelayMs = 0L) }
+            pendingSubtitleLabel = null
+            _state.update { it.copy(subtitleDelayMs = 0L, subtitleDelayBaseMs = 0L) }
             val items = withContext(Dispatchers.IO) {
                 queue.mapIndexed { i, entry -> buildMediaItem(entry, probeMime = i == playIndex) }
             }
@@ -917,8 +932,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 currentUri = newUri
             )
         }
+        applyPendingSubtitleSelection(player)
         // 切到另一个视频时恢复它上次使用的画面比例（VLC 模式由 playVlcIndex 负责）
         if (!usingVlc && newUri != previousUri && newUri.isNotBlank()) restoreAspect(newUri)
+    }
+
+    /**
+     * 刚添加的外挂字幕要等轨道加载完成再选中；
+     * 同时重新打开字幕轨，避免用户之前关闭过字幕导致新字幕不显示。
+     */
+    private fun applyPendingSubtitleSelection(player: Player) {
+        val label = pendingSubtitleLabel ?: return
+        val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        if (groups.isEmpty()) return
+        val group = groups.firstOrNull { group ->
+            (0 until group.length).any { group.getTrackFormat(it).label == label }
+        } ?: return
+        pendingSubtitleLabel = null
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+            .build()
     }
 
     private fun trackLabel(
@@ -1079,9 +1113,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(speed = speed) }
     }
 
-    /** 手动调节字幕时间点：正数让字幕更晚出现，负数更早 */
+    /** 手动调节字幕时间点：正数让字幕更晚出现，负数更早；在基准值的 ±10 秒内调节 */
     fun setSubtitleDelay(delayMs: Long, applyNow: Boolean = true) {
-        val ms = delayMs.coerceIn(-10_000L, 10_000L)
+        val base = _state.value.subtitleDelayBaseMs
+        val ms = delayMs.coerceIn(base - 10_000L, base + 10_000L)
         if (ms == _state.value.subtitleDelayMs) return
         SubtitleOffset.offsetMs = ms
         _state.update { it.copy(subtitleDelayMs = ms) }
@@ -1090,6 +1125,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         if (applyNow) refreshSubtitleTiming()
+    }
+
+    /** 手动输入字幕偏移基准值，滑块与长按滑动都在基准 ±10 秒内调节 */
+    fun setSubtitleDelayBase(baseMs: Long) {
+        val base = baseMs.coerceIn(-300_000L, 300_000L)
+        SubtitleOffset.offsetMs = base
+        _state.update { it.copy(subtitleDelayBaseMs = base, subtitleDelayMs = base) }
+        if (usingVlc) {
+            vlc.setSubtitleDelay(base)
+            return
+        }
+        refreshSubtitleTiming()
     }
 
     /**
@@ -1208,11 +1255,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
         val local = current.localConfiguration ?: return
+        // 新加的字幕设为默认，原有字幕取消默认标记，避免多个默认轨导致新字幕不被选中
+        val previous = local.subtitleConfigurations.map {
+            it.buildUpon().setSelectionFlags(0).build()
+        }
         val updatedItem = MediaItem.Builder()
             .setUri(local.uri)
             .setMimeType(local.mimeType)
             .setMediaMetadata(current.mediaMetadata)
-            .setSubtitleConfigurations(local.subtitleConfigurations + config)
+            .setSubtitleConfigurations(previous + config)
             .build()
         val items = (0 until controller.mediaItemCount)
             .map { controller.getMediaItemAt(it) }
@@ -1221,9 +1272,100 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         items[index] = updatedItem
         val position = controller.currentPosition
         val wasPlaying = controller.isPlaying
+        // 轨道加载完成后再强制选中这条字幕（用户之前可能关闭过字幕）
+        pendingSubtitleLabel = displayName
         controller.setMediaItems(items, index, position)
         controller.prepare()
+        controller.trackSelectionParameters = controller.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
         if (wasPlaying) controller.play()
+    }
+
+    /** 在线字幕：按标题关键词搜索（OpenSubtitles / 迅雷字幕库） */
+    fun searchOnlineSubtitles(
+        query: String,
+        languageId: String,
+        source: OnlineSubtitleSource
+    ) {
+        onlineSearchJob?.cancel()
+        if (query.isBlank()) {
+            _state.update {
+                it.copy(onlineSubtitles = emptyList(), onlineSubtitleError = "请输入要搜索的片名")
+            }
+            return
+        }
+        onlineSearchJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    onlineSubtitles = emptyList(),
+                    onlineSubtitleLoading = true,
+                    onlineSubtitleError = null
+                )
+            }
+            runCatching { OnlineSubtitles.search(query, languageId, source) }
+                .onSuccess { list ->
+                    _state.update { it.copy(onlineSubtitles = list, onlineSubtitleLoading = false) }
+                }
+                .onFailure { e ->
+                    _state.update {
+                        it.copy(
+                            onlineSubtitleLoading = false,
+                            onlineSubtitleError = if (e is IOException) {
+                                "无法连接字幕服务，请检查网络"
+                            } else {
+                                e.message ?: "搜索失败"
+                            }
+                        )
+                    }
+                }
+        }
+    }
+
+    /** 关闭在线字幕弹窗时清空上一次的结果 */
+    fun clearOnlineSubtitles() {
+        onlineSearchJob?.cancel()
+        _state.update {
+            it.copy(
+                onlineSubtitles = emptyList(),
+                onlineSubtitleLoading = false,
+                onlineSubtitleDownloading = false,
+                onlineSubtitleError = null
+            )
+        }
+    }
+
+    /** 下载选中的在线字幕并立即加载到当前播放器 */
+    suspend fun downloadOnlineSubtitle(subtitle: OnlineSubtitle): Boolean {
+        if (_state.value.onlineSubtitleDownloading) return false
+        _state.update { it.copy(onlineSubtitleDownloading = true, onlineSubtitleError = null) }
+        return try {
+            val file = OnlineSubtitles.download(getApplication(), subtitle)
+            withContext(Dispatchers.Main) { applySubtitleFile(file, subtitle.fileName) }
+            _state.update { it.copy(onlineSubtitleDownloading = false) }
+            true
+        } catch (e: Exception) {
+            _state.update {
+                it.copy(
+                    onlineSubtitleDownloading = false,
+                    onlineSubtitleError = if (e is IOException) {
+                        "字幕下载失败，请检查网络"
+                    } else {
+                        e.message ?: "字幕下载失败"
+                    }
+                )
+            }
+            false
+        }
+    }
+
+    /** 在线字幕保存成本地文件后再交给当前引擎加载 */
+    private fun applySubtitleFile(file: File, displayName: String) {
+        if (usingVlc) {
+            vlc.addSubtitle(Uri.fromFile(file).toString())
+        } else {
+            addSubtitle(Uri.fromFile(file), displayName)
+        }
     }
 
     fun retry() {

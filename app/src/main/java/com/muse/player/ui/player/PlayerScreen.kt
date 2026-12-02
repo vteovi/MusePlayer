@@ -143,6 +143,9 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.muse.player.R
+import com.muse.player.data.OnlineSubtitle
+import com.muse.player.data.OnlineSubtitleSource
+import com.muse.player.data.OnlineSubtitles
 import com.muse.player.data.SettingsRepository
 import com.muse.player.data.ZoomRepository
 import com.muse.player.util.SeekPreviewLoader
@@ -268,6 +271,8 @@ fun PlayerScreen(
     var barPinned by remember { mutableStateOf(false) }
     var showAudioSheet by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
+    var showOnlineSubtitleSheet by remember { mutableStateOf(false) }
+    var showSubtitleDelayDialog by remember { mutableStateOf(false) }
     var showAspectSheet by remember { mutableStateOf(false) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
     var surfaceRotation by remember { mutableIntStateOf(0) }
@@ -469,7 +474,7 @@ fun PlayerScreen(
     LaunchedEffect(gestureHint) {
         val current = gestureHint
         if (current != null && current.type == GestureType.INFO) {
-            delay(1200)
+            delay(500)
             if (gestureHint == current) gestureHint = null
         }
     }
@@ -733,7 +738,7 @@ fun PlayerScreen(
                         }
                     }
                     .pointerInput(Unit) {
-                        var dragMode = 0 // 1 亮度, 2 音量, 3 进度
+                        var dragMode = 0 // 1 亮度, 2 音量, 3 进度, -2 已取消的进度调节
                         var accDx = 0f
                         var accDy = 0f
                         var startBrightness = 0.5f
@@ -744,6 +749,8 @@ fun PlayerScreen(
                         var seekRangeMs = 120_000L
                         val width = size.width.toFloat().coerceAtLeast(1f)
                         val height = size.height.toFloat().coerceAtLeast(1f)
+                        // 左右滑动调进度时，上下滑超过这个距离即取消本次跳转
+                        val seekCancelDy = viewConfiguration.touchSlop * 6f
 
                         fun seekTarget(): Long {
                             val duration = viewModel.state.value.durationMs
@@ -849,6 +856,14 @@ fun PlayerScreen(
                                     }
 
                                     3 -> {
+                                        if (abs(accDy) > seekCancelDy) {
+                                            // 左右滑动调进度途中上下滑，视为放弃这次跳转
+                                            dragMode = -2
+                                            gestureHint = GestureHint(GestureType.INFO, "已取消跳转")
+                                            previewVisible = false
+                                            previewBitmap = null
+                                            return@detectDragGestures
+                                        }
                                         val target = seekTarget()
                                         gestureHint = GestureHint(
                                             GestureType.SEEK,
@@ -859,11 +874,22 @@ fun PlayerScreen(
                                 }
                             },
                             onDragEnd = {
-                                if (dragMode == 3) {
-                                    viewModel.seekTo(seekTarget())
+                                when (dragMode) {
+                                    3 -> {
+                                        val target = seekTarget()
+                                        viewModel.seekTo(target)
+                                        // 松手后改成自动消失的提示，否则时间会一直留在画面中间
+                                        gestureHint = GestureHint(
+                                            GestureType.INFO,
+                                            "${formatDuration(target)} / " +
+                                                formatDuration(viewModel.state.value.durationMs)
+                                        )
+                                    }
+
+                                    -2 -> gestureHint = GestureHint(GestureType.INFO, "已取消跳转")
+                                    else -> gestureHint = null
                                 }
                                 dragMode = 0
-                                gestureHint = null
                                 previewVisible = false
                                 previewBitmap = null
                             },
@@ -1301,10 +1327,12 @@ fun PlayerScreen(
                                                     if (up) break
                                                     val step = (accDx / stepPx).toInt()
                                                     if (step != lastStep) {
+                                                        // 始终以当前基准为中心 ±10 秒调节
+                                                        val base = viewModel.state.value.subtitleDelayBaseMs
                                                         val delay =
                                                             (viewModel.state.value.subtitleDelayMs +
                                                                 (step - lastStep) * 500L)
-                                                                .coerceIn(-10_000L, 10_000L)
+                                                                .coerceIn(base - 10_000L, base + 10_000L)
                                                         viewModel.setSubtitleDelay(delay, applyNow = false)
                                                         adjusted = true
                                                         gestureHint = GestureHint(
@@ -1662,18 +1690,58 @@ fun PlayerScreen(
                     }
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+                SheetOption(label = "查找在线字幕…", selected = false) {
+                    showSubtitleSheet = false
+                    showOnlineSubtitleSheet = true
+                }
                 SheetOption(label = "从文件加载字幕…", selected = false) {
                     showSubtitleSheet = false
                     subtitlePicker.launch(arrayOf("*/*"))
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
                 SubtitleSizeOptions()
+                SheetOption(label = "手动输入延迟…", selected = false) {
+                    showSubtitleSheet = false
+                    showSubtitleDelayDialog = true
+                }
                 SubtitleDelayOptions(
                     delayMs = state.subtitleDelayMs,
+                    baseMs = state.subtitleDelayBaseMs,
                     onDelayChange = viewModel::setSubtitleDelay
                 )
             }
         }
+    }
+
+    // 手动输入字幕延迟基准值
+    if (showSubtitleDelayDialog) {
+        SubtitleDelayInputDialog(
+            baseMs = state.subtitleDelayBaseMs,
+            onDismiss = { showSubtitleDelayDialog = false },
+            onConfirm = {
+                viewModel.setSubtitleDelayBase(it)
+                showSubtitleDelayDialog = false
+            }
+        )
+    }
+
+    // 在线字幕搜索：选中后下载到本地并立即加载
+    if (showOnlineSubtitleSheet) {
+        OnlineSubtitleSheet(
+            state = state,
+            initialQuery = OnlineSubtitles.suggestQuery(state.title),
+            onSearch = viewModel::searchOnlineSubtitles,
+            onDownload = viewModel::downloadOnlineSubtitle,
+            onDismiss = {
+                showOnlineSubtitleSheet = false
+                viewModel.clearOnlineSubtitles()
+            },
+            onApplied = {
+                showOnlineSubtitleSheet = false
+                viewModel.clearOnlineSubtitles()
+                gestureHint = GestureHint(GestureType.INFO, "已加载字幕")
+            }
+        )
     }
 
     // 播放列表
@@ -1934,6 +2002,245 @@ private fun SheetHint(text: String) {
     )
 }
 
+private val ONLINE_SUBTITLE_PROVIDERS = listOf(
+    OnlineSubtitleSource.OPEN_SUBTITLES,
+    OnlineSubtitleSource.XUNLEI
+)
+
+private val ONLINE_SUBTITLE_LANGUAGES = listOf(
+    "chi" to "简体",
+    "zht" to "繁体",
+    "eng" to "英文",
+    "jpn" to "日文",
+    "" to "全部"
+)
+
+/** 在线字幕：搜索、选择并下载到本地加载 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OnlineSubtitleSheet(
+    state: PlayerUiState,
+    initialQuery: String,
+    onSearch: (String, String, OnlineSubtitleSource) -> Unit,
+    onDownload: suspend (OnlineSubtitle) -> Boolean,
+    onDismiss: () -> Unit,
+    onApplied: () -> Unit
+) {
+    var query by remember { mutableStateOf(initialQuery) }
+    var language by remember { mutableStateOf("chi") }
+    var provider by remember { mutableStateOf(OnlineSubtitleSource.OPEN_SUBTITLES) }
+    var searched by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    // 打开时按当前片名自动搜索一次，用户改关键词后可手动重搜
+    LaunchedEffect(Unit) {
+        if (query.isNotBlank()) {
+            searched = true
+            onSearch(query, language, provider)
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp)
+        ) {
+            SheetTitle("查找在线字幕")
+            Text(
+                text = "字幕来源",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 24.dp, bottom = 6.dp)
+            )
+            Row(
+                modifier = Modifier.padding(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ONLINE_SUBTITLE_PROVIDERS.forEach { item ->
+                    val selected = provider == item
+                    Surface(
+                        onClick = {
+                            if (provider != item) {
+                                provider = item
+                                if (searched) onSearch(query, language, item)
+                            }
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    ) {
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("片名关键词") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                TextButton(
+                    enabled = !state.onlineSubtitleLoading && !state.onlineSubtitleDownloading,
+                    onClick = {
+                        searched = true
+                        onSearch(query, language, provider)
+                    }
+                ) { Text("搜索") }
+            }
+            if (provider == OnlineSubtitleSource.OPEN_SUBTITLES) {
+                Text(
+                    text = "字幕语言",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 6.dp)
+                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ONLINE_SUBTITLE_LANGUAGES.forEach { (id, label) ->
+                        val selected = language == id
+                        Surface(
+                            onClick = {
+                                if (language != id) {
+                                    language = id
+                                    if (searched) onSearch(query, id, provider)
+                                }
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = "迅雷字幕库不支持按语言筛选，结果里会标明语言",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp)
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            when {
+                state.onlineSubtitleLoading -> OnlineSubtitleStatus("正在搜索字幕…")
+                state.onlineSubtitles.isEmpty() -> {
+                    val message = state.onlineSubtitleError
+                        ?: if (searched) "没有找到匹配的字幕，可以换个片名或语言试试" else null
+                    if (message != null) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.onlineSubtitleError != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 24.dp)
+                        )
+                    }
+                }
+                else -> Column {
+                    Text(
+                        text = "找到 ${state.onlineSubtitles.size} 条字幕，点击任意一条下载并加载",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp)
+                    )
+                    LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+                        itemsIndexed(state.onlineSubtitles) { _, item ->
+                            OnlineSubtitleRow(
+                                item = item,
+                                enabled = !state.onlineSubtitleDownloading,
+                                onClick = {
+                                    scope.launch { if (onDownload(item)) onApplied() }
+                                }
+                            )
+                            HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+                        }
+                    }
+                }
+            }
+            if (state.onlineSubtitleDownloading) OnlineSubtitleStatus("正在下载字幕…")
+            Text(
+                text = "字幕来自 ${provider.label}，选择后下载到本地并立即加载",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun OnlineSubtitleRow(item: OnlineSubtitle, enabled: Boolean, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = item.fileName,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = listOfNotNull(
+                item.languageName.ifBlank { item.source.label },
+                item.format.uppercase(),
+                if (item.downloads > 0) "下载 ${item.downloads}" else null
+            ).joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun OnlineSubtitleStatus(text: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+    ) {
+        androidx.compose.material3.CircularProgressIndicator(
+            modifier = Modifier.size(16.dp),
+            strokeWidth = 2.dp
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
 /** 字幕字号，选择后立即生效并持久化 */
 @Composable
 private fun SubtitleSizeOptions() {
@@ -1971,10 +2278,16 @@ private fun SubtitleSizeOptions() {
 
 /** 字幕时间点微调：正数让字幕更晚出现，负数更早 */
 @Composable
-private fun SubtitleDelayOptions(delayMs: Long, onDelayChange: (Long) -> Unit) {
+private fun SubtitleDelayOptions(
+    delayMs: Long,
+    baseMs: Long,
+    onDelayChange: (Long) -> Unit
+) {
     // 拖动时只更新滑块的临时值，松手后再应用（Media3 应用偏移需要重新定位解码）
     var sliderSeconds by remember(delayMs) { mutableFloatStateOf(delayMs / 1000f) }
     val previewMs = (sliderSeconds * 1000f).roundToInt().toLong()
+    // 手动输入的基准值：滑块与长按滑动都在基准 ±10 秒内调节
+    val baseSeconds = baseMs / 1000f
 
     Column(
         modifier = Modifier
@@ -1991,27 +2304,93 @@ private fun SubtitleDelayOptions(delayMs: Long, onDelayChange: (Long) -> Unit) {
                 text = formatSubtitleDelay(previewMs),
                 style = MaterialTheme.typography.titleSmall
             )
-            if (delayMs != 0L) {
-                TextButton(onClick = { onDelayChange(0L) }) {
+            if (delayMs != baseMs) {
+                TextButton(onClick = { onDelayChange(baseMs) }) {
                     Text("重置")
                 }
             }
         }
         Slider(
-            value = sliderSeconds,
+            value = sliderSeconds.coerceIn(baseSeconds - 10f, baseSeconds + 10f),
             onValueChange = { sliderSeconds = (it * 10f).roundToInt() / 10f },
             onValueChangeFinished = {
                 onDelayChange((sliderSeconds * 1000f).roundToInt().toLong())
             },
-            valueRange = -10f..10f
+            valueRange = (baseSeconds - 10f)..(baseSeconds + 10f)
         )
         Text(
-            text = "左右拖动调节，松手生效；字幕偏早选正数，偏晚选负数",
+            text = "以基准 ${formatSubtitleDelay(baseMs)} 为中心，上下 10 秒内拖动，松手生效；" +
+                "点上方「手动输入延迟」可修改基准",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
+
+/** 手动输入字幕延迟基准值 */
+@Composable
+private fun SubtitleDelayInputDialog(
+    baseMs: Long,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit
+) {
+    // 每次打开都按当前基准重新初始化
+    var text by remember { mutableStateOf(formatSecondsInput(baseMs)) }
+    val inputMs = text.trim().toFloatOrNull()?.times(1000f)?.roundToInt()?.toLong()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("手动输入字幕延迟") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("基准偏移") },
+                    suffix = { Text("秒") },
+                    placeholder = { Text("如 30 / -0.5") },
+                    // 数字键盘没有负号，用 ± 切换正负
+                    trailingIcon = {
+                        Text(
+                            text = "±",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier
+                                .clickable {
+                                    text = when {
+                                        text.startsWith("-") -> text.removePrefix("-")
+                                        text.isBlank() -> "-"
+                                        else -> "-$text"
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                )
+                Text(
+                    text = "正数字幕延后出现，负数提前；滑块与长按字幕按钮滑动都在此基准上下 10 秒内调节",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = inputMs != null,
+                onClick = { inputMs?.let(onConfirm) }
+            ) { Text("应用") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+/** 手动输入框显示用：0 时留空，其余显示一位小数的秒数 */
+private fun formatSecondsInput(delayMs: Long): String =
+    if (delayMs == 0L) "" else "%.1f".format(delayMs / 1000f)
 
 private fun formatSubtitleDelay(delayMs: Long): String {
     val seconds = delayMs / 1000f
