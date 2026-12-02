@@ -144,6 +144,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.muse.player.R
 import com.muse.player.data.OnlineSubtitle
+import com.muse.player.data.OnlineSubtitleSource
 import com.muse.player.data.OnlineSubtitles
 import com.muse.player.data.SettingsRepository
 import com.muse.player.data.ZoomRepository
@@ -1960,6 +1961,11 @@ private fun SheetHint(text: String) {
     )
 }
 
+private val ONLINE_SUBTITLE_PROVIDERS = listOf(
+    OnlineSubtitleSource.OPEN_SUBTITLES,
+    OnlineSubtitleSource.XUNLEI
+)
+
 private val ONLINE_SUBTITLE_LANGUAGES = listOf(
     "chi" to "简体",
     "zht" to "繁体",
@@ -1974,13 +1980,14 @@ private val ONLINE_SUBTITLE_LANGUAGES = listOf(
 private fun OnlineSubtitleSheet(
     state: PlayerUiState,
     initialQuery: String,
-    onSearch: (String, String) -> Unit,
+    onSearch: (String, String, OnlineSubtitleSource) -> Unit,
     onDownload: suspend (OnlineSubtitle) -> Boolean,
     onDismiss: () -> Unit,
     onApplied: () -> Unit
 ) {
     var query by remember { mutableStateOf(initialQuery) }
     var language by remember { mutableStateOf("chi") }
+    var provider by remember { mutableStateOf(OnlineSubtitleSource.OPEN_SUBTITLES) }
     var searched by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -1988,7 +1995,7 @@ private fun OnlineSubtitleSheet(
     LaunchedEffect(Unit) {
         if (query.isNotBlank()) {
             searched = true
-            onSearch(query, language)
+            onSearch(query, language, provider)
         }
     }
 
@@ -1999,6 +2006,40 @@ private fun OnlineSubtitleSheet(
                 .padding(bottom = 16.dp)
         ) {
             SheetTitle("查找在线字幕")
+            Text(
+                text = "字幕来源",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 24.dp, bottom = 6.dp)
+            )
+            Row(
+                modifier = Modifier.padding(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ONLINE_SUBTITLE_PROVIDERS.forEach { item ->
+                    val selected = provider == item
+                    Surface(
+                        onClick = {
+                            if (provider != item) {
+                                provider = item
+                                if (searched) onSearch(query, language, item)
+                            }
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    ) {
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2017,42 +2058,51 @@ private fun OnlineSubtitleSheet(
                     enabled = !state.onlineSubtitleLoading && !state.onlineSubtitleDownloading,
                     onClick = {
                         searched = true
-                        onSearch(query, language)
+                        onSearch(query, language, provider)
                     }
                 ) { Text("搜索") }
             }
-            Text(
-                text = "字幕语言",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 6.dp)
-            )
-            Row(
-                modifier = Modifier.padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ONLINE_SUBTITLE_LANGUAGES.forEach { (id, label) ->
-                    val selected = language == id
-                    Surface(
-                        onClick = {
-                            if (language != id) {
-                                language = id
-                                if (searched) onSearch(query, id)
-                            }
-                        },
-                        shape = RoundedCornerShape(50),
-                        color = if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
+            if (provider == OnlineSubtitleSource.OPEN_SUBTITLES) {
+                Text(
+                    text = "字幕语言",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 6.dp)
+                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ONLINE_SUBTITLE_LANGUAGES.forEach { (id, label) ->
+                        val selected = language == id
+                        Surface(
+                            onClick = {
+                                if (language != id) {
+                                    language = id
+                                    if (searched) onSearch(query, id, provider)
+                                }
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
+            } else {
+                Text(
+                    text = "迅雷字幕库不支持按语言筛选，结果里会标明语言",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp)
+                )
             }
             Spacer(Modifier.height(12.dp))
             when {
@@ -2088,7 +2138,7 @@ private fun OnlineSubtitleSheet(
             }
             if (state.onlineSubtitleDownloading) OnlineSubtitleStatus("正在下载字幕…")
             Text(
-                text = "字幕来自 OpenSubtitles，选择后下载到本地并立即加载",
+                text = "字幕来自 ${provider.label}，选择后下载到本地并立即加载",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp)
@@ -2112,7 +2162,11 @@ private fun OnlineSubtitleRow(item: OnlineSubtitle, enabled: Boolean, onClick: (
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = "${item.languageName} · ${item.format.uppercase()} · 下载 ${item.downloads}",
+            text = listOfNotNull(
+                item.languageName.ifBlank { item.source.label },
+                item.format.uppercase(),
+                if (item.downloads > 0) "下载 ${item.downloads}" else null
+            ).joinToString(" · "),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

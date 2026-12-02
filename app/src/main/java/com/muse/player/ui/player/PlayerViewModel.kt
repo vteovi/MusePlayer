@@ -26,6 +26,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.muse.player.data.AspectRepository
 import com.muse.player.data.HistoryRepository
 import com.muse.player.data.OnlineSubtitle
+import com.muse.player.data.OnlineSubtitleSource
 import com.muse.player.data.OnlineSubtitles
 import com.muse.player.data.PlayEntry
 import com.muse.player.data.SettingsRepository
@@ -1235,8 +1236,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (wasPlaying) controller.play()
     }
 
-    /** 在线字幕：按标题关键词与语言搜索（数据来自 OpenSubtitles） */
-    fun searchOnlineSubtitles(query: String, languageId: String) {
+    /** 在线字幕：按标题关键词搜索（OpenSubtitles / 迅雷字幕库） */
+    fun searchOnlineSubtitles(
+        query: String,
+        languageId: String,
+        source: OnlineSubtitleSource
+    ) {
         onlineSearchJob?.cancel()
         if (query.isBlank()) {
             _state.update {
@@ -1252,7 +1257,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     onlineSubtitleError = null
                 )
             }
-            runCatching { OnlineSubtitles.search(query, languageId) }
+            runCatching { OnlineSubtitles.search(query, languageId, source) }
                 .onSuccess { list ->
                     _state.update { it.copy(onlineSubtitles = list, onlineSubtitleLoading = false) }
                 }

@@ -7,12 +7,19 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
+
+/** 在线字幕来源 */
+enum class OnlineSubtitleSource(val label: String) {
+    OPEN_SUBTITLES("OpenSubtitles"),
+    XUNLEI("迅雷")
+}
 
 /** 在线字幕搜索结果 */
 data class OnlineSubtitle(
@@ -21,7 +28,8 @@ data class OnlineSubtitle(
     val languageName: String,
     val format: String,
     val downloadUrl: String,
-    val downloads: Int
+    val downloads: Int,
+    val source: OnlineSubtitleSource = OnlineSubtitleSource.OPEN_SUBTITLES
 )
 
 /**
@@ -31,6 +39,7 @@ data class OnlineSubtitle(
 object OnlineSubtitles {
     private const val USER_AGENT = "MusePlayer/2.8.0"
     private const val SEARCH_URL = "https://rest.opensubtitles.org/search/"
+    private const val XUNLEI_URL = "https://api-shoulei-ssl.xunlei.com/oracle/subtitle"
 
     // Media3 / libVLC 都能直接吃这些格式，其余格式（如 MicroDVD .sub）不展示
     private val SUPPORTED_FORMATS = setOf("srt", "ass", "ssa", "vtt")
@@ -40,13 +49,43 @@ object OnlineSubtitles {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    /** 按标题关键词与语言搜索字幕，languageId 为空表示不限语言 */
-    suspend fun search(query: String, languageId: String): List<OnlineSubtitle> =
+    /** 按标题关键词搜索字幕，languageId 为空表示不限语言（迅雷来源不支持语言筛选） */
+    suspend fun search(
+        query: String,
+        languageId: String,
+        source: OnlineSubtitleSource
+    ): List<OnlineSubtitle> = when (source) {
+        OnlineSubtitleSource.OPEN_SUBTITLES -> searchOpenSubtitles(query, languageId)
+        OnlineSubtitleSource.XUNLEI -> searchXunlei(query)
+    }
+
+    private suspend fun searchOpenSubtitles(
+        query: String,
+        languageId: String
+    ): List<OnlineSubtitle> = withContext(Dispatchers.IO) {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return@withContext emptyList()
+        val language = if (languageId.isBlank()) "" else "/sublanguageid-$languageId"
+        val url = SEARCH_URL + "query-" + Uri.encode(keyword) + language
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("字幕搜索失败（${response.code}）")
+            }
+            parse(response.body?.string().orEmpty())
+        }
+    }
+
+    /** 迅雷字幕库：返回直链，不区分语言，结果里带中英文片名 */
+    private suspend fun searchXunlei(query: String): List<OnlineSubtitle> =
         withContext(Dispatchers.IO) {
             val keyword = query.trim()
             if (keyword.isEmpty()) return@withContext emptyList()
-            val language = if (languageId.isBlank()) "" else "/sublanguageid-$languageId"
-            val url = SEARCH_URL + "query-" + Uri.encode(keyword) + language
+            val url = "$XUNLEI_URL?gcid=&cid=&name=" + Uri.encode(keyword)
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", USER_AGENT)
@@ -54,9 +93,9 @@ object OnlineSubtitles {
                 .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IllegalStateException("字幕搜索失败（${response.code}）")
+                    throw IllegalStateException("迅雷字幕搜索失败（${response.code}）")
                 }
-                parse(response.body?.string().orEmpty())
+                parseXunlei(response.body?.string().orEmpty())
             }
         }
 
@@ -135,6 +174,49 @@ object OnlineSubtitles {
             )
         }
         return results.distinctBy { it.fileName + "|" + it.languageId }
+    }
+
+    private fun parseXunlei(body: String): List<OnlineSubtitle> {
+        val root = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val data = root.optJSONArray("data") ?: return emptyList()
+        val results = ArrayList<OnlineSubtitle>(data.length())
+        for (i in 0 until data.length()) {
+            val item = data.optJSONObject(i) ?: continue
+            val link = item.text("url")
+            if (link.isBlank()) continue
+            val format = item.text("ext").lowercase().ifBlank { "srt" }
+            if (format !in SUPPORTED_FORMATS) continue
+            val name = item.text("name").ifBlank { "subtitle.$format" }
+            val extra = item.text("extra_name")
+            val displayName = if (extra.isBlank()) name else "$name $extra"
+            results += OnlineSubtitle(
+                fileName = name,
+                languageId = "",
+                languageName = guessLanguage(displayName),
+                format = format,
+                downloadUrl = link,
+                downloads = 0,
+                source = OnlineSubtitleSource.XUNLEI
+            )
+        }
+        return results.distinctBy { it.downloadUrl }
+    }
+
+    /** 迅雷接口里缺失的字段会返回字符串 "null"，统一按空处理 */
+    private fun JSONObject.text(key: String): String =
+        optString(key).takeUnless { it == "null" }.orEmpty()
+
+    /** 迅雷接口不返回语言字段，只能按文件名里的中英文线索猜一下 */
+    private fun guessLanguage(name: String): String = when {
+        Regex("(?i)(cht|big5|繁|繁體)").containsMatchIn(name) -> "繁体中文"
+        Regex("(?i)(chs|chi|简|簡|中字|中文|gb)").containsMatchIn(name) -> "简体中文"
+        Regex("(?i)(\\beng\\b|english)").containsMatchIn(name) -> "英文"
+        Regex("(?i)(\\bjpn\\b|japanese|日语|日文)").containsMatchIn(name) -> "日文"
+        else -> ""
     }
 
     /** 常见语言显示为中文，其余沿用接口返回的语言名 */
