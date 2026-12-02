@@ -272,6 +272,7 @@ fun PlayerScreen(
     var showAudioSheet by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var showOnlineSubtitleSheet by remember { mutableStateOf(false) }
+    var showSubtitleDelayDialog by remember { mutableStateOf(false) }
     var showAspectSheet by remember { mutableStateOf(false) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
     var surfaceRotation by remember { mutableIntStateOf(0) }
@@ -473,7 +474,7 @@ fun PlayerScreen(
     LaunchedEffect(gestureHint) {
         val current = gestureHint
         if (current != null && current.type == GestureType.INFO) {
-            delay(700)
+            delay(500)
             if (gestureHint == current) gestureHint = null
         }
     }
@@ -1699,14 +1700,29 @@ fun PlayerScreen(
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
                 SubtitleSizeOptions()
+                SheetOption(label = "手动输入延迟…", selected = false) {
+                    showSubtitleSheet = false
+                    showSubtitleDelayDialog = true
+                }
                 SubtitleDelayOptions(
                     delayMs = state.subtitleDelayMs,
                     baseMs = state.subtitleDelayBaseMs,
-                    onDelayChange = viewModel::setSubtitleDelay,
-                    onBaseChange = viewModel::setSubtitleDelayBase
+                    onDelayChange = viewModel::setSubtitleDelay
                 )
             }
         }
+    }
+
+    // 手动输入字幕延迟基准值
+    if (showSubtitleDelayDialog) {
+        SubtitleDelayInputDialog(
+            baseMs = state.subtitleDelayBaseMs,
+            onDismiss = { showSubtitleDelayDialog = false },
+            onConfirm = {
+                viewModel.setSubtitleDelayBase(it)
+                showSubtitleDelayDialog = false
+            }
+        )
     }
 
     // 在线字幕搜索：选中后下载到本地并立即加载
@@ -2265,17 +2281,13 @@ private fun SubtitleSizeOptions() {
 private fun SubtitleDelayOptions(
     delayMs: Long,
     baseMs: Long,
-    onDelayChange: (Long) -> Unit,
-    onBaseChange: (Long) -> Unit
+    onDelayChange: (Long) -> Unit
 ) {
     // 拖动时只更新滑块的临时值，松手后再应用（Media3 应用偏移需要重新定位解码）
     var sliderSeconds by remember(delayMs) { mutableFloatStateOf(delayMs / 1000f) }
     val previewMs = (sliderSeconds * 1000f).roundToInt().toLong()
     // 手动输入的基准值：滑块与长按滑动都在基准 ±10 秒内调节
     val baseSeconds = baseMs / 1000f
-    var manualText by remember(baseMs) { mutableStateOf(formatSecondsInput(baseMs)) }
-    val manualMs = manualText.trim().toFloatOrNull()?.times(1000f)?.roundToInt()?.toLong()
-    val manualValid = manualMs != null && manualMs != baseMs
 
     Column(
         modifier = Modifier
@@ -2308,55 +2320,72 @@ private fun SubtitleDelayOptions(
         )
         Text(
             text = "以基准 ${formatSubtitleDelay(baseMs)} 为中心，上下 10 秒内拖动，松手生效；" +
-                "字幕偏早选正数，偏晚选负数",
+                "点上方「手动输入延迟」可修改基准",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = manualText,
-                onValueChange = { manualText = it },
-                label = { Text("手动输入基准") },
-                suffix = { Text("秒") },
-                placeholder = { Text("如 30 / -0.5") },
-                // 数字键盘没有负号，用 ± 切换正负
-                trailingIcon = {
-                    Text(
-                        text = "±",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier
-                            .clickable {
-                                manualText = when {
-                                    manualText.startsWith("-") -> manualText.removePrefix("-")
-                                    manualText.isBlank() -> "-"
-                                    else -> "-$manualText"
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(Modifier.width(8.dp))
-            TextButton(
-                enabled = manualValid,
-                onClick = { manualMs?.let(onBaseChange) }
-            ) { Text("应用") }
-        }
-        Text(
-            text = "输入基准秒数后点应用；之后滑块与长按字幕按钮左右滑动，都只在这个基准的上下 10 秒内加减",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp)
-        )
     }
+}
+
+/** 手动输入字幕延迟基准值 */
+@Composable
+private fun SubtitleDelayInputDialog(
+    baseMs: Long,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit
+) {
+    // 每次打开都按当前基准重新初始化
+    var text by remember { mutableStateOf(formatSecondsInput(baseMs)) }
+    val inputMs = text.trim().toFloatOrNull()?.times(1000f)?.roundToInt()?.toLong()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("手动输入字幕延迟") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("基准偏移") },
+                    suffix = { Text("秒") },
+                    placeholder = { Text("如 30 / -0.5") },
+                    // 数字键盘没有负号，用 ± 切换正负
+                    trailingIcon = {
+                        Text(
+                            text = "±",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier
+                                .clickable {
+                                    text = when {
+                                        text.startsWith("-") -> text.removePrefix("-")
+                                        text.isBlank() -> "-"
+                                        else -> "-$text"
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                )
+                Text(
+                    text = "正数字幕延后出现，负数提前；滑块与长按字幕按钮滑动都在此基准上下 10 秒内调节",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = inputMs != null,
+                onClick = { inputMs?.let(onConfirm) }
+            ) { Text("应用") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
 }
 
 /** 手动输入框显示用：0 时留空，其余显示一位小数的秒数 */
