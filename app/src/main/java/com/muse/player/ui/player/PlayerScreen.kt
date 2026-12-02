@@ -2252,6 +2252,10 @@ private fun SubtitleDelayOptions(delayMs: Long, onDelayChange: (Long) -> Unit) {
     // 拖动时只更新滑块的临时值，松手后再应用（Media3 应用偏移需要重新定位解码）
     var sliderSeconds by remember(delayMs) { mutableFloatStateOf(delayMs / 1000f) }
     val previewMs = (sliderSeconds * 1000f).roundToInt().toLong()
+    // 手动输入：显示当前偏移秒数，点「应用」后生效，之后长按字幕按钮滑动在此基础上继续调整
+    var manualText by remember(delayMs) { mutableStateOf(formatSecondsInput(delayMs)) }
+    val manualMs = manualText.trim().toFloatOrNull()?.times(1000f)?.roundToInt()?.toLong()
+    val manualValid = manualMs != null && manualMs != delayMs
 
     Column(
         modifier = Modifier
@@ -2287,8 +2291,56 @@ private fun SubtitleDelayOptions(delayMs: Long, onDelayChange: (Long) -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = manualText,
+                onValueChange = { manualText = it },
+                label = { Text("手动输入偏移") },
+                suffix = { Text("秒") },
+                placeholder = { Text("如 1.2 / -0.5") },
+                // 数字键盘没有负号，用 ± 切换正负
+                trailingIcon = {
+                    Text(
+                        text = "±",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier
+                            .clickable {
+                                manualText = when {
+                                    manualText.startsWith("-") -> manualText.removePrefix("-")
+                                    manualText.isBlank() -> "-"
+                                    else -> "-$manualText"
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            TextButton(
+                enabled = manualValid,
+                onClick = { manualMs?.let { onDelayChange(it) } }
+            ) { Text("应用") }
+        }
+        Text(
+            text = "输入秒数后点应用；之后长按字幕按钮左右滑动，会在这个数值上继续调整",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp)
+        )
     }
 }
+
+/** 手动输入框显示用：0 时留空，其余显示一位小数的秒数 */
+private fun formatSecondsInput(delayMs: Long): String =
+    if (delayMs == 0L) "" else "%.1f".format(delayMs / 1000f)
 
 private fun formatSubtitleDelay(delayMs: Long): String {
     val seconds = delayMs / 1000f
