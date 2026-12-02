@@ -3,7 +3,9 @@ package com.muse.player.ui
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,6 +34,7 @@ import com.muse.player.ui.player.PlayerLauncher
 import com.muse.player.ui.settings.SettingsScreen
 import com.muse.player.ui.shortcuts.ShortcutsScreen
 import com.muse.player.util.NetworkTitles
+import com.muse.player.util.WebMediaExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -143,6 +146,18 @@ private fun looksLikeMediaHeader(head: ByteArray, length: Int): Boolean {
 private suspend fun isPlayableUrl(url: String): Boolean =
     isObviousMediaUrl(url) || withContext(Dispatchers.IO) { probePlayableMedia(url) }
 
+/**
+ * 把链接解析成可直接播放的地址：本身是媒体就直接用，
+ * 是网页时尝试从页面里找出内嵌的视频地址（如 DPlayer 页面里的 m3u8）。
+ */
+private suspend fun resolvePlayableUrl(url: String): String? {
+    if (isPlayableUrl(url)) return url
+    val embedded = withContext(Dispatchers.IO) {
+        runCatching { WebMediaExtractor.extract(url) }.getOrNull()
+    } ?: return null
+    return embedded.takeIf { isPlayableUrl(it) }
+}
+
 @Composable
 fun MuseApp() {
     val navController = rememberNavController()
@@ -153,6 +168,8 @@ fun MuseApp() {
 
     // 启动时以及每次从多任务切回前台，都检查剪切板中是否有可播放的链接
     var clipboardUrl by remember { mutableStateOf<String?>(null) }
+    // 网页链接解析出的真实视频地址，与实际播放使用
+    var clipboardMediaUrl by remember { mutableStateOf<String?>(null) }
     // 已提示过的链接，避免同一链接反复弹窗；剪切板换成新链接后会再次提示
     var handledUrl by remember { mutableStateOf<String?>(null) }
     // 已探测过且确认不可播放的链接，避免每次回到前台都重复请求
@@ -174,30 +191,52 @@ fun MuseApp() {
         val url = candidateUrlFromClipboard(context) ?: return@LaunchedEffect
         if (url == handledUrl || url == unplayableUrl) return@LaunchedEffect
         // 普通网页链接也会命中正则，这里再确认远端确实是可播放的媒体，否则不弹窗
-        if (isPlayableUrl(url)) clipboardUrl = url else unplayableUrl = url
+        val playable = resolvePlayableUrl(url)
+        if (playable != null) {
+            clipboardUrl = url
+            clipboardMediaUrl = playable.takeIf { it != url }
+        } else {
+            unplayableUrl = url
+        }
     }
 
     clipboardUrl?.let { url ->
+        val mediaUrl = clipboardMediaUrl ?: url
         AlertDialog(
-            onDismissRequest = { clipboardUrl = null },
+            onDismissRequest = {
+                clipboardUrl = null
+                clipboardMediaUrl = null
+            },
             title = { Text("发现播放链接") },
             text = {
-                Text(
-                    text = url,
-                    maxLines = 5,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column {
+                    Text(
+                        text = url,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (mediaUrl != url) {
+                        Text(
+                            text = "已解析出视频地址：$mediaUrl",
+                            maxLines = 5,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
                     clipboardUrl = null
+                    clipboardMediaUrl = null
                     handledUrl = url
                     PlayerLauncher.open(
                         context,
                         listOf(
                             PlayEntry(
-                                uri = url,
-                                title = NetworkTitles.of(url),
+                                uri = mediaUrl,
+                                title = NetworkTitles.of(mediaUrl),
                                 isNetwork = true
                             )
                         ),
@@ -209,6 +248,7 @@ fun MuseApp() {
             dismissButton = {
                 TextButton(onClick = {
                     clipboardUrl = null
+                    clipboardMediaUrl = null
                     handledUrl = url
                 }) { Text("取消") }
             }
