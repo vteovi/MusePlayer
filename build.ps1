@@ -33,8 +33,9 @@ function Clear-JavaProcesses {
 
 $exitCode = 0
 try {
-    Write-Host "==> Building release APK..." -ForegroundColor Cyan
-    & $gradlew :app:assembleFullRelease :app:assembleLiteRelease :app:lintFullRelease :app:lintLiteRelease --console=plain
+    Write-Host "==> Building release APK (arm64-v8a)..." -ForegroundColor Cyan
+    # 本地只构建完整版的 arm64-v8a；GitHub Actions 不传 abiFilter，仍构建全部架构与 Lite 版
+    & $gradlew :app:assembleFullRelease :app:lintFullRelease :app:lintLiteRelease "-PabiFilter=arm64-v8a" --console=plain
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Build failed (exit code $LASTEXITCODE)." -ForegroundColor Red
         $exitCode = $LASTEXITCODE
@@ -50,11 +51,10 @@ try {
         }
 
         $apkRoot = Join-Path $root "app\build\outputs\apk"
-        # 只取 full / lite 两个 flavor 的产物；
-        # 旧的 apk\release 目录是无 flavor 时代的残留，递归扫描会把同一份 APK 再复制一遍
+        # 本地只产出完整版 arm64-v8a：不读取 lite 目录，也过滤掉旧构建残留的 v7 / x86 包
         $apks = @(
-            Get-ChildItem -Path (Join-Path $apkRoot "full\release") -Filter "*.apk" -ErrorAction SilentlyContinue
-            Get-ChildItem -Path (Join-Path $apkRoot "lite\release") -Filter "*.apk" -ErrorAction SilentlyContinue
+            Get-ChildItem -Path (Join-Path $apkRoot "full\release") -Filter "*.apk" -ErrorAction SilentlyContinue |
+                Where-Object { $_.BaseName -like '*arm64-v8a*' }
         )
         if ($apks.Count -eq 0) {
             Write-Host "Release APK not found in: $apkRoot" -ForegroundColor Red
@@ -64,16 +64,9 @@ try {
             Write-Host "Build succeeded." -ForegroundColor Green
             Write-Host ("Version : {0}" -f $version)
             foreach ($apk in $apks) {
-                # app-full-arm64-v8a-release.apk / app-lite-arm64-v8a-release.apk
-                $name = $apk.BaseName -replace '-release$', ''
-                if ($name -like 'app-lite-*') {
-                    # 轻量版不含原生库，各 ABI 产物内容相同，只保留一个通用包
-                    if ($name -ne 'app-lite-arm64-v8a') { continue }
-                    $fileName = "MusePlayer_Lite_v{0}.apk" -f $version
-                } else {
-                    $abi = $name -replace '^app-full-', ''
-                    $fileName = "MusePlayer_v{0}_{1}.apk" -f $version, $abi
-                }
+                # app-full-arm64-v8a-release.apk
+                $abi = $apk.BaseName -replace '^app-full-', '' -replace '-release$', ''
+                $fileName = "MusePlayer_v{0}_{1}.apk" -f $version, $abi
                 $target = Join-Path $root $fileName
                 Copy-Item $apk.FullName $target -Force
                 $sizeMb = [math]::Round((Get-Item $target).Length / 1MB, 1)

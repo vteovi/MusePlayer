@@ -12,8 +12,8 @@ android {
         applicationId = "com.muse.player"
         minSdk = 24
         targetSdk = 34
-        versionCode = 167
-        versionName = "2.9.2"
+        versionCode = 168
+        versionName = "2.9.3"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -31,12 +31,18 @@ android {
         }
     }
 
-    // 按 CPU 架构拆包：libVLC 原生库很大，各架构单独发布，不再出全量包
+    // 按 CPU 架构拆包：libVLC 原生库很大，各架构单独发布，不再出全量包。
+    // 本地可用 -PabiFilter=arm64-v8a 只构建指定架构；不传时打包全部架构（CI 用）
+    val allAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+    val abiFilter = (providers.gradleProperty("abiFilter").orNull ?: "")
+        .split(',')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            include(*(abiFilter.ifEmpty { allAbis }).toTypedArray())
             isUniversalApk = false
         }
     }
