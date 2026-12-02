@@ -34,6 +34,7 @@ import com.muse.player.playback.PlaybackService
 import com.muse.player.playback.SubtitleOffset
 import com.muse.player.playback.vlc.VlcEngine
 import com.muse.player.playback.network.MuseDataSource
+import com.muse.player.util.M3uPlaylist
 import com.muse.player.util.NetworkTitles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,7 +47,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 
 data class TrackOption(
@@ -80,6 +83,8 @@ data class PlayerUiState(
     val subtitlesAvailable: Boolean = false,
     val itemIndex: Int = 0,
     val itemCount: Int = 0,
+    // 当前播放队列，供播放列表弹窗展示与跳转
+    val queue: List<PlayEntry> = emptyList(),
     // 当前视频地址，播放页据此按视频分别保存缩放等画面状态
     val currentUri: String = "",
     // 播放器实例因解码兜底被重建时递增，界面据此重新绑定画面输出
@@ -216,24 +221,95 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         if (entries.isEmpty()) return
-        this.entries = entries
-        // 新播放任务从零开始，字幕偏移不跨视频沿用
-        SubtitleOffset.offsetMs = 0L
-        _state.update { it.copy(subtitleDelayMs = 0L) }
         val safeIndex = index.coerceIn(0, entries.lastIndex)
         val startPosition = positionMs.coerceAtLeast(0L)
         // 字幕文件查找涉及磁盘遍历，放到 IO 线程，避免拖慢起播
         startJob?.cancel()
         startJob = viewModelScope.launch {
+            // .m3u 普通播放列表需要先展开成队列
+            val (queue, playIndex) = withContext(Dispatchers.IO) { expandM3u(entries, safeIndex) }
+            this@PlayerViewModel.entries = queue
+            // 新播放任务从零开始，字幕偏移不跨视频沿用
+            SubtitleOffset.offsetMs = 0L
+            _state.update { it.copy(subtitleDelayMs = 0L) }
             val items = withContext(Dispatchers.IO) {
-                entries.mapIndexed { i, entry -> buildMediaItem(entry, probeMime = i == safeIndex) }
+                queue.mapIndexed { i, entry -> buildMediaItem(entry, probeMime = i == playIndex) }
             }
             val current = player ?: return@launch
-            current.setMediaItems(items, safeIndex, startPosition)
+            current.setMediaItems(items, playIndex, startPosition)
             current.prepare()
             current.playWhenReady = true
-            _state.update { it.copy(error = null) }
+            _state.update { it.copy(queue = queue, error = null) }
         }
+    }
+
+    /**
+     * 如果当前条目是普通 .m3u 播放列表（不带 #EXT-X-* 标签），
+     * 就把里面的媒体地址展开成播放队列；HLS 切片清单保持原样。
+     */
+    private fun expandM3u(
+        queue: List<PlayEntry>,
+        index: Int
+    ): Pair<List<PlayEntry>, Int> {
+        val current = queue.getOrNull(index) ?: return queue to index
+        if (!current.uri.substringBefore('?').endsWith(".m3u", ignoreCase = true)) {
+            return queue to index
+        }
+        val content = readPlaylistText(current.uri) ?: return queue to index
+        if (M3uPlaylist.isHls(content)) return queue to index
+        val parsed = M3uPlaylist.parse(content, current.uri)
+        if (parsed.isEmpty()) return queue to index
+        val expanded = parsed.map { item ->
+            PlayEntry(
+                uri = item.uri,
+                title = item.title.ifBlank {
+                    item.uri.substringAfterLast('/').substringBefore('?').ifBlank {
+                        NetworkTitles.of(item.uri)
+                    }
+                },
+                isNetwork = item.uri.startsWith("http", ignoreCase = true)
+            )
+        }
+        return expanded to 0
+    }
+
+    /** 读取播放列表内容，网络与本地文件都支持，最多 256KB */
+    private fun readPlaylistText(uri: String): String? = try {
+        val bytes = when {
+            uri.startsWith("http", ignoreCase = true) -> {
+                val connection = (URL(uri).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 6000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 MusePlayer")
+                    setRequestProperty("Accept-Encoding", "identity")
+                }
+                try {
+                    connection.inputStream.use { it.readLimited() }
+                } finally {
+                    connection.disconnect()
+                }
+            }
+            uri.startsWith("content://") -> {
+                getApplication<Application>().contentResolver
+                    .openInputStream(Uri.parse(uri))?.use { it.readLimited() }
+            }
+            uri.startsWith("file://") -> URI(uri).path?.let { File(it).inputStream().use { s -> s.readLimited() } }
+            else -> File(uri).inputStream().use { it.readLimited() }
+        }
+        bytes?.let { String(it, Charsets.UTF_8) }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun InputStream.readLimited(): ByteArray {
+        val buffer = ByteArray(256 * 1024)
+        var length = 0
+        while (length < buffer.size) {
+            val read = read(buffer, length, buffer.size - length)
+            if (read <= 0) break
+            length += read
+        }
+        return buffer.copyOf(length)
     }
 
     private suspend fun buildMediaItem(entry: PlayEntry, probeMime: Boolean = false): MediaItem {
@@ -977,6 +1053,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             controller.seekTo(0)
         }
+    }
+
+    /** 播放列表里直接跳到某一条 */
+    fun jumpTo(index: Int) {
+        if (index !in entries.indices) return
+        if (usingVlc) {
+            playVlcIndex(index)
+            return
+        }
+        val controller = player ?: return
+        controller.seekTo(index, 0L)
+        controller.prepare()
+        controller.playWhenReady = true
     }
 
     fun setSpeed(speed: Float) {

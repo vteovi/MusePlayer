@@ -26,6 +26,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -71,6 +73,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -266,6 +269,7 @@ fun PlayerScreen(
     var showAudioSheet by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var showAspectSheet by remember { mutableStateOf(false) }
+    var showPlaylistSheet by remember { mutableStateOf(false) }
     var surfaceRotation by remember { mutableIntStateOf(0) }
     var showCustomRatioDialog by remember { mutableStateOf(false) }
     val settings by SettingsRepository.state.collectAsStateWithLifecycle()
@@ -1429,6 +1433,9 @@ fun PlayerScreen(
                         ) {
                             Icon(Icons.Rounded.Audiotrack, "音轨", tint = Color.White)
                         }
+                        IconButton(onClick = { showPlaylistSheet = true }) {
+                            Icon(Icons.Rounded.PlaylistPlay, "播放列表", tint = Color.White)
+                        }
                         Box(
                             modifier = Modifier
                                 .pointerInput(Unit) {
@@ -1665,6 +1672,91 @@ fun PlayerScreen(
                     delayMs = state.subtitleDelayMs,
                     onDelayChange = viewModel::setSubtitleDelay
                 )
+            }
+        }
+    }
+
+    // 播放列表
+    if (showPlaylistSheet) {
+        ModalBottomSheet(onDismissRequest = { showPlaylistSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp)
+            ) {
+                SheetTitle(
+                    if (state.itemCount > 0) {
+                        "播放列表 ${state.itemIndex + 1}/${state.itemCount}"
+                    } else {
+                        "播放列表"
+                    }
+                )
+                if (state.queue.isEmpty()) {
+                    Text(
+                        text = "当前没有播放队列",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                        itemsIndexed(state.queue) { index, entry ->
+                            val current = index == state.itemIndex
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = {
+                                            showPlaylistSheet = false
+                                            viewModel.jumpTo(index)
+                                        },
+                                        onLongClick = {
+                                            val clipboard = context.getSystemService(
+                                                Context.CLIPBOARD_SERVICE
+                                            ) as? ClipboardManager
+                                            clipboard?.setPrimaryClip(
+                                                ClipData.newPlainText(
+                                                    ERROR_CLIP_LABEL,
+                                                    entry.uri
+                                                )
+                                            )
+                                        }
+                                    )
+                                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${index + 1}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.width(28.dp)
+                                )
+                                Text(
+                                    text = entry.title.ifBlank {
+                                        entry.uri.substringAfterLast('/')
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (current) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (current) {
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        contentDescription = "正在播放",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
