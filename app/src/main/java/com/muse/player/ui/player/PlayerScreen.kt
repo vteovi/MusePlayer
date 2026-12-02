@@ -1588,6 +1588,7 @@ fun PlayerScreen(
                     .padding(bottom = 16.dp)
             ) {
                 SheetTitle("播放速度")
+                SheetHint("长按倍速按钮后左右滑动，可快速增减播放速度")
                 listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { speed ->
                     SheetOption(
                         label = if (speed == 1f) "1x（正常）" else "${speed}x",
@@ -1610,6 +1611,7 @@ fun PlayerScreen(
                     .padding(bottom = 16.dp)
             ) {
                 SheetTitle("音轨")
+                SheetHint("长按音轨按钮后上下滑动，可快速切换音轨")
                 if (state.audioTracks.isEmpty()) {
                     Text(
                         "暂无可用音轨",
@@ -1677,6 +1679,7 @@ fun PlayerScreen(
                     .padding(bottom = 16.dp)
             ) {
                 SheetTitle("画面比例")
+                SheetHint("长按画面比例按钮后上下滑动，可逐个切换比例")
                 SheetOption("适应屏幕", state.aspectMode == 0) {
                     viewModel.setAspectMode(0)
                     zoom = 1f
@@ -1825,6 +1828,17 @@ private fun SheetTitle(title: String) {
         text = title,
         style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+    )
+}
+
+/** 弹窗里的长按快捷操作提示，与字幕弹窗的说明风格保持一致 */
+@Composable
+private fun SheetHint(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp)
     )
 }
 
