@@ -737,7 +737,7 @@ fun PlayerScreen(
                         }
                     }
                     .pointerInput(Unit) {
-                        var dragMode = 0 // 1 亮度, 2 音量, 3 进度
+                        var dragMode = 0 // 1 亮度, 2 音量, 3 进度, -2 已取消的进度调节
                         var accDx = 0f
                         var accDy = 0f
                         var startBrightness = 0.5f
@@ -748,6 +748,8 @@ fun PlayerScreen(
                         var seekRangeMs = 120_000L
                         val width = size.width.toFloat().coerceAtLeast(1f)
                         val height = size.height.toFloat().coerceAtLeast(1f)
+                        // 左右滑动调进度时，上下滑超过这个距离即取消本次跳转
+                        val seekCancelDy = viewConfiguration.touchSlop * 6f
 
                         fun seekTarget(): Long {
                             val duration = viewModel.state.value.durationMs
@@ -853,6 +855,14 @@ fun PlayerScreen(
                                     }
 
                                     3 -> {
+                                        if (abs(accDy) > seekCancelDy) {
+                                            // 左右滑动调进度途中上下滑，视为放弃这次跳转
+                                            dragMode = -2
+                                            gestureHint = GestureHint(GestureType.INFO, "已取消跳转")
+                                            previewVisible = false
+                                            previewBitmap = null
+                                            return@detectDragGestures
+                                        }
                                         val target = seekTarget()
                                         gestureHint = GestureHint(
                                             GestureType.SEEK,
@@ -863,11 +873,12 @@ fun PlayerScreen(
                                 }
                             },
                             onDragEnd = {
-                                if (dragMode == 3) {
-                                    viewModel.seekTo(seekTarget())
+                                when (dragMode) {
+                                    3 -> viewModel.seekTo(seekTarget())
+                                    -2 -> gestureHint = GestureHint(GestureType.INFO, "已取消跳转")
+                                    else -> gestureHint = null
                                 }
                                 dragMode = 0
-                                gestureHint = null
                                 previewVisible = false
                                 previewBitmap = null
                             },
@@ -2123,16 +2134,24 @@ private fun OnlineSubtitleSheet(
                         )
                     }
                 }
-                else -> LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
-                    itemsIndexed(state.onlineSubtitles) { _, item ->
-                        OnlineSubtitleRow(
-                            item = item,
-                            enabled = !state.onlineSubtitleDownloading,
-                            onClick = {
-                                scope.launch { if (onDownload(item)) onApplied() }
-                            }
-                        )
-                        HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+                else -> Column {
+                    Text(
+                        text = "找到 ${state.onlineSubtitles.size} 条字幕，点击任意一条下载并加载",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp)
+                    )
+                    LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+                        itemsIndexed(state.onlineSubtitles) { _, item ->
+                            OnlineSubtitleRow(
+                                item = item,
+                                enabled = !state.onlineSubtitleDownloading,
+                                onClick = {
+                                    scope.launch { if (onDownload(item)) onApplied() }
+                                }
+                            )
+                            HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+                        }
                     }
                 }
             }

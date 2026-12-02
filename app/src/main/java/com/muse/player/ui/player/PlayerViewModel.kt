@@ -117,6 +117,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var ticker: Job? = null
     private var startJob: Job? = null
     private var onlineSearchJob: Job? = null
+    // 刚添加的外挂字幕，等轨道加载完成后强制选中
+    private var pendingSubtitleLabel: String? = null
     private var tickCount = 0
     private var entries: List<PlayEntry> = emptyList()
 
@@ -242,6 +244,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             this@PlayerViewModel.entries = queue
             // 新播放任务从零开始，字幕偏移不跨视频沿用
             SubtitleOffset.offsetMs = 0L
+            pendingSubtitleLabel = null
             _state.update { it.copy(subtitleDelayMs = 0L) }
             val items = withContext(Dispatchers.IO) {
                 queue.mapIndexed { i, entry -> buildMediaItem(entry, probeMime = i == playIndex) }
@@ -927,8 +930,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 currentUri = newUri
             )
         }
+        applyPendingSubtitleSelection(player)
         // 切到另一个视频时恢复它上次使用的画面比例（VLC 模式由 playVlcIndex 负责）
         if (!usingVlc && newUri != previousUri && newUri.isNotBlank()) restoreAspect(newUri)
+    }
+
+    /**
+     * 刚添加的外挂字幕要等轨道加载完成再选中；
+     * 同时重新打开字幕轨，避免用户之前关闭过字幕导致新字幕不显示。
+     */
+    private fun applyPendingSubtitleSelection(player: Player) {
+        val label = pendingSubtitleLabel ?: return
+        val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        if (groups.isEmpty()) return
+        val group = groups.firstOrNull { group ->
+            (0 until group.length).any { group.getTrackFormat(it).label == label }
+        } ?: return
+        pendingSubtitleLabel = null
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+            .build()
     }
 
     private fun trackLabel(
@@ -1218,11 +1240,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
         val local = current.localConfiguration ?: return
+        // 新加的字幕设为默认，原有字幕取消默认标记，避免多个默认轨导致新字幕不被选中
+        val previous = local.subtitleConfigurations.map {
+            it.buildUpon().setSelectionFlags(0).build()
+        }
         val updatedItem = MediaItem.Builder()
             .setUri(local.uri)
             .setMimeType(local.mimeType)
             .setMediaMetadata(current.mediaMetadata)
-            .setSubtitleConfigurations(local.subtitleConfigurations + config)
+            .setSubtitleConfigurations(previous + config)
             .build()
         val items = (0 until controller.mediaItemCount)
             .map { controller.getMediaItemAt(it) }
@@ -1231,8 +1257,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         items[index] = updatedItem
         val position = controller.currentPosition
         val wasPlaying = controller.isPlaying
+        // 轨道加载完成后再强制选中这条字幕（用户之前可能关闭过字幕）
+        pendingSubtitleLabel = displayName
         controller.setMediaItems(items, index, position)
         controller.prepare()
+        controller.trackSelectionParameters = controller.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
         if (wasPlaying) controller.play()
     }
 

@@ -120,6 +120,9 @@ object OnlineSubtitles {
             }
             val text = decodeText(data)
             if (text.isBlank()) throw IllegalStateException("字幕内容为空")
+            if (!looksLikeSubtitle(text, subtitle.format)) {
+                throw IllegalStateException("下载到的不是有效字幕，请换一条试试")
+            }
 
             val dir = File(context.filesDir, "online_subtitles").apply { mkdirs() }
             val safeName = subtitle.fileName
@@ -209,6 +212,13 @@ object OnlineSubtitles {
     /** 迅雷接口里缺失的字段会返回字符串 "null"，统一按空处理 */
     private fun JSONObject.text(key: String): String =
         optString(key).takeUnless { it == "null" }.orEmpty()
+
+    /** 粗查内容是否像字幕，避免把错误页当成字幕加载后什么也看不到 */
+    private fun looksLikeSubtitle(text: String, format: String): Boolean = when (format) {
+        "ass", "ssa" -> text.contains("[Script Info]", ignoreCase = true) ||
+            text.contains("Dialogue:", ignoreCase = true)
+        else -> text.contains("-->")
+    }
 
     /** 迅雷接口不返回语言字段，只能按文件名里的中英文线索猜一下 */
     private fun guessLanguage(name: String): String = when {
