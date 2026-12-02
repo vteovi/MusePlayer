@@ -1,13 +1,17 @@
 package com.muse.player.playback
 
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 
 /**
@@ -18,7 +22,8 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 @OptIn(UnstableApi::class)
 class HlsRoutingMediaSourceFactory(
     private val defaultFactory: MediaSourceFactory,
-    private val hlsFactory: HlsMediaSource.Factory
+    private val hlsFactory: HlsMediaSource.Factory,
+    private val dataSourceFactory: DataSource.Factory
 ) : MediaSourceFactory {
 
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
@@ -28,7 +33,15 @@ class HlsRoutingMediaSourceFactory(
         val withLiveConfig = mediaItem.buildUpon()
             .setLiveConfiguration(LIVE_CONFIGURATION)
             .build()
-        return hlsFactory.createMediaSource(withLiveConfig)
+        val hlsSource = hlsFactory.createMediaSource(withLiveConfig)
+        // HlsMediaSource 只读播放列表，不会加载外挂字幕配置，需要自己合并进来
+        val subtitles = mediaItem.localConfiguration?.subtitleConfigurations.orEmpty()
+        if (subtitles.isEmpty()) return hlsSource
+        val subtitleSources = subtitles.map { config ->
+            SingleSampleMediaSource.Factory(dataSourceFactory)
+                .createMediaSource(config, C.TIME_UNSET)
+        }
+        return MergingMediaSource(hlsSource, *subtitleSources.toTypedArray())
     }
 
     override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSourceFactory {

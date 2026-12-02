@@ -175,11 +175,12 @@ class PlaybackService : MediaSessionService() {
             .setUpstreamDataSourceFactory(upstream)
             // 缓存读写异常时自动回退到直连，避免缓存损坏导致无法播放
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        val defaultFactory = DefaultMediaSourceFactory(SchemeRoutingDataSourceFactory(upstream, cached))
+        val routing = SchemeRoutingDataSourceFactory(upstream, cached)
+        val defaultFactory = DefaultMediaSourceFactory(routing)
             // 关闭“解封装阶段解析字幕”，改回解码器解析，以便叠加字幕时间偏移
             .experimentalParseSubtitlesDuringExtraction(false)
         return ExoPlayer.Builder(this)
-        .setMediaSourceFactory(HlsRoutingMediaSourceFactory(defaultFactory, buildHlsFactory(upstream)))
+        .setMediaSourceFactory(HlsRoutingMediaSourceFactory(defaultFactory, buildHlsFactory(upstream), routing))
         .setRenderersFactory(buildRenderersFactory())
         // 调整缓冲策略：局域网拖动后尽快恢复播放，并保留最近 15 秒已下载数据
         .setLoadControl(
