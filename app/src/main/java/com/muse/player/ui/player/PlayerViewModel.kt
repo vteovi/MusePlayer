@@ -25,6 +25,8 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.muse.player.data.AspectRepository
 import com.muse.player.data.HistoryRepository
+import com.muse.player.data.OnlineSubtitle
+import com.muse.player.data.OnlineSubtitles
 import com.muse.player.data.PlayEntry
 import com.muse.player.data.SettingsRepository
 import com.muse.player.data.SubtitleFinder
@@ -47,6 +49,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
@@ -91,6 +94,11 @@ data class PlayerUiState(
     val decoderRestart: Int = 0,
     // 0 = Media3（系统解码器），1 = libVLC（内置 FFmpeg 软解）
     val engine: Int = 0,
+    // 在线字幕搜索结果与状态
+    val onlineSubtitles: List<OnlineSubtitle> = emptyList(),
+    val onlineSubtitleLoading: Boolean = false,
+    val onlineSubtitleDownloading: Boolean = false,
+    val onlineSubtitleError: String? = null,
     val error: String? = null
 )
 
@@ -107,6 +115,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingStart: PendingStart? = null
     private var ticker: Job? = null
     private var startJob: Job? = null
+    private var onlineSearchJob: Job? = null
     private var tickCount = 0
     private var entries: List<PlayEntry> = emptyList()
 
@@ -1224,6 +1233,88 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         controller.setMediaItems(items, index, position)
         controller.prepare()
         if (wasPlaying) controller.play()
+    }
+
+    /** 在线字幕：按标题关键词与语言搜索（数据来自 OpenSubtitles） */
+    fun searchOnlineSubtitles(query: String, languageId: String) {
+        onlineSearchJob?.cancel()
+        if (query.isBlank()) {
+            _state.update {
+                it.copy(onlineSubtitles = emptyList(), onlineSubtitleError = "请输入要搜索的片名")
+            }
+            return
+        }
+        onlineSearchJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    onlineSubtitles = emptyList(),
+                    onlineSubtitleLoading = true,
+                    onlineSubtitleError = null
+                )
+            }
+            runCatching { OnlineSubtitles.search(query, languageId) }
+                .onSuccess { list ->
+                    _state.update { it.copy(onlineSubtitles = list, onlineSubtitleLoading = false) }
+                }
+                .onFailure { e ->
+                    _state.update {
+                        it.copy(
+                            onlineSubtitleLoading = false,
+                            onlineSubtitleError = if (e is IOException) {
+                                "无法连接字幕服务，请检查网络"
+                            } else {
+                                e.message ?: "搜索失败"
+                            }
+                        )
+                    }
+                }
+        }
+    }
+
+    /** 关闭在线字幕弹窗时清空上一次的结果 */
+    fun clearOnlineSubtitles() {
+        onlineSearchJob?.cancel()
+        _state.update {
+            it.copy(
+                onlineSubtitles = emptyList(),
+                onlineSubtitleLoading = false,
+                onlineSubtitleDownloading = false,
+                onlineSubtitleError = null
+            )
+        }
+    }
+
+    /** 下载选中的在线字幕并立即加载到当前播放器 */
+    suspend fun downloadOnlineSubtitle(subtitle: OnlineSubtitle): Boolean {
+        if (_state.value.onlineSubtitleDownloading) return false
+        _state.update { it.copy(onlineSubtitleDownloading = true, onlineSubtitleError = null) }
+        return try {
+            val file = OnlineSubtitles.download(getApplication(), subtitle)
+            withContext(Dispatchers.Main) { applySubtitleFile(file, subtitle.fileName) }
+            _state.update { it.copy(onlineSubtitleDownloading = false) }
+            true
+        } catch (e: Exception) {
+            _state.update {
+                it.copy(
+                    onlineSubtitleDownloading = false,
+                    onlineSubtitleError = if (e is IOException) {
+                        "字幕下载失败，请检查网络"
+                    } else {
+                        e.message ?: "字幕下载失败"
+                    }
+                )
+            }
+            false
+        }
+    }
+
+    /** 在线字幕保存成本地文件后再交给当前引擎加载 */
+    private fun applySubtitleFile(file: File, displayName: String) {
+        if (usingVlc) {
+            vlc.addSubtitle(Uri.fromFile(file).toString())
+        } else {
+            addSubtitle(Uri.fromFile(file), displayName)
+        }
     }
 
     fun retry() {
