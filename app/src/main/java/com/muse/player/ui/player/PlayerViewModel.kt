@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -1340,8 +1341,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value.onlineSubtitleDownloading) return false
         _state.update { it.copy(onlineSubtitleDownloading = true, onlineSubtitleError = null) }
         return try {
-            val file = OnlineSubtitles.download(getApplication(), subtitle)
-            withContext(Dispatchers.Main) { applySubtitleFile(file, subtitle.fileName) }
+            val downloaded = OnlineSubtitles.download(getApplication(), subtitle)
+            // 本地视频：优先存到视频同目录并改成与视频同名，方便其它播放器也能自动识别
+            val file = saveSubtitleNextToVideo(downloaded, subtitle.format) ?: downloaded
+            withContext(Dispatchers.Main) { applySubtitleFile(file, file.name) }
             _state.update { it.copy(onlineSubtitleDownloading = false) }
             true
         } catch (e: Exception) {
@@ -1359,9 +1362,51 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * 本地视频：把下载好的字幕另存到视频所在目录，并改成与视频同名（电影.mkv → 电影.srt）。
+     * 在线流媒体、无法解析路径或目录不可写时返回 null，继续使用应用目录里的文件。
+     */
+    private fun saveSubtitleNextToVideo(source: File, format: String): File? {
+        val video = currentLocalVideoFile() ?: return null
+        val dir = video.parentFile ?: return null
+        if (!dir.isDirectory || !dir.canWrite()) return null
+        val baseName = video.nameWithoutExtension.trim()
+        if (baseName.isEmpty()) return null
+        val target = File(dir, "$baseName.$format")
+        return runCatching {
+            if (target.absolutePath == source.absolutePath) {
+                source
+            } else {
+                source.copyTo(target, overwrite = true)
+                target
+            }
+        }.getOrNull()
+    }
+
+    /** 当前播放的本地视频文件；网络流或无法解析的 content 地址返回 null */
+    private fun currentLocalVideoFile(): File? {
+        val uri = _state.value.currentUri
+        if (uri.isBlank()) return null
+        val parsed = Uri.parse(uri)
+        return when (parsed.scheme?.lowercase()) {
+            "file" -> parsed.path?.let(::File)
+            "content" -> runCatching {
+                getApplication<Application>().contentResolver.query(
+                    parsed,
+                    arrayOf(MediaStore.MediaColumns.DATA),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0)?.let(::File) else null
+                }
+            }.getOrNull()
+            else -> null
+        }
+    }
+
     /** 在线字幕保存成本地文件后再交给当前引擎加载 */
-    private fun applySubtitleFile(file: File, displayName: String) {
-        if (usingVlc) {
+    private fun applySubtitleFile(file: File, displayName: String) {        if (usingVlc) {
             vlc.addSubtitle(Uri.fromFile(file).toString())
         } else {
             addSubtitle(Uri.fromFile(file), displayName)
