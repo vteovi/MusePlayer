@@ -121,6 +121,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -129,6 +130,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -184,12 +186,12 @@ private fun aspectLabel(mode: Int): String = when (mode) {
 private fun formatDelay(ms: Long): String =
     if (ms == 0L) "0.0s" else String.format(Locale.US, "%+.1fs", ms / 1000f)
 
-/** 设置中的字幕字号档位对应到 sp */
-private fun subtitleTextSizeSp(size: Int): Float = when (size) {
-    0 -> 14f
-    1 -> 18f
-    2 -> 22f
-    else -> 27f
+/** 设置中的字幕字号档位对应到画面短边的比例（约 14 / 18 / 22 / 27sp 在 1080p 屏上的观感） */
+private fun subtitleTextSizeFraction(size: Int): Float = when (size) {
+    0 -> 0.036f
+    1 -> 0.046f
+    2 -> 0.056f
+    else -> 0.069f
 }
 
 /** 播放错误信息复制到剪切板时使用的标签，避免被「发现播放链接」误判 */
@@ -278,6 +280,13 @@ fun PlayerScreen(
     var surfaceRotation by remember { mutableIntStateOf(0) }
     var showCustomRatioDialog by remember { mutableStateOf(false) }
     val settings by SettingsRepository.state.collectAsStateWithLifecycle()
+    // 画面区域尺寸：字幕字号按短边比例计算，半屏 / 小窗时自动变小
+    var videoArea by remember { mutableStateOf(IntSize.Zero) }
+    val subtitlePx = if (videoArea == IntSize.Zero) {
+        0f
+    } else {
+        minOf(videoArea.width, videoArea.height) * subtitleTextSizeFraction(settings.subtitleSize)
+    }
     // 字幕字号变化时同步给兼容引擎（libVLC 需重新打开媒体才能应用新字号）
     LaunchedEffect(settings.subtitleSize) {
         viewModel.applySubtitleSize()
@@ -519,6 +528,7 @@ fun PlayerScreen(
                                 }
                             },
                             modifier = videoModifier
+                                .onSizeChanged { videoArea = it }
                                 .rotateSurface(surfaceRotation)
                                 .graphicsLayer(scaleX = zoom, scaleY = zoom)
                         )
@@ -556,13 +566,13 @@ fun PlayerScreen(
                                             null
                                         )
                                     )
-                                    // 字幕字号统一用固定值：忽略字幕文件内嵌字号，
-                                    // 否则 ASS 等按画面高度计算的字号在横竖屏下会不一样大
+                                    // 字幕字号统一按画面短边比例：忽略字幕文件内嵌字号，
+                                    // 否则 ASS 等按画面高度计算的字号在横竖屏下会不一样大；
+                                    // 同时半屏、小窗等较小画面里字幕不会显得特别大
                                     setApplyEmbeddedFontSizes(false)
-                                    setFixedTextSize(
-                                        TypedValue.COMPLEX_UNIT_SP,
-                                        subtitleTextSizeSp(settings.subtitleSize)
-                                    )
+                                    if (subtitlePx > 0f) {
+                                        setFixedTextSize(TypedValue.COMPLEX_UNIT_PX, subtitlePx)
+                                    }
                                 }
                                 // 固定比例（3 起）用拉伸填充，让画面真正变成该比例而不是只加黑边
                                 view.resizeMode = when {
@@ -573,6 +583,7 @@ fun PlayerScreen(
                                 }
                             },
                             modifier = videoModifier
+                                .onSizeChanged { videoArea = it }
                                 .rotateSurface(surfaceRotation)
                                 .graphicsLayer(scaleX = zoom, scaleY = zoom)
                         )
