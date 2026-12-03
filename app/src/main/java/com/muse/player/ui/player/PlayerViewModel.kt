@@ -103,7 +103,9 @@ data class PlayerUiState(
     val onlineSubtitleLoading: Boolean = false,
     val onlineSubtitleDownloading: Boolean = false,
     val onlineSubtitleError: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    // 完整异常与堆栈，只用于「复制」按钮，便于反馈问题时定位
+    val errorDetail: String = ""
 )
 
 @OptIn(UnstableApi::class)
@@ -162,6 +164,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _state.update {
                 it.copy(
                     error = errorMessage(error),
+                    errorDetail = errorDetail(error),
                     isBuffering = false
                 )
             }
@@ -717,6 +720,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             append(base)
             if (softTried) append("（已尝试软解）")
             if (codecs.isNotEmpty()) append("　编码：").append(codecs)
+        }
+    }
+
+    /** 「复制」按钮用的完整异常信息：错误码 + 异常链 + 堆栈，便于反馈时定位 */
+    private fun errorDetail(error: PlaybackException): String = buildString {
+        append("PlaybackException ").append(error.errorCodeName)
+            .append(" (").append(error.errorCode).append(")\n")
+        var cause: Throwable? = error
+        var depth = 0
+        while (cause != null && depth < 5) {
+            append(cause.javaClass.name).append(": ").append(cause.message ?: "").append('\n')
+            cause.stackTrace.take(15).forEach { frame -> append("  at ").append(frame).append('\n') }
+            val next = cause.cause
+            cause = if (next === cause) null else next
+            depth++
         }
     }
 

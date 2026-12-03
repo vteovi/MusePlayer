@@ -1623,7 +1623,12 @@ fun PlayerScreen(
                 Row {
                     TextButton(onClick = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(ClipData.newPlainText(ERROR_CLIP_LABEL, error))
+                        clipboard?.setPrimaryClip(
+                            ClipData.newPlainText(
+                                ERROR_CLIP_LABEL,
+                                state.errorDetail.ifBlank { error }
+                            )
+                        )
                     }) { Text("复制") }
                     TextButton(onClick = viewModel::retry) { Text("重试") }
                     TextButton(onClick = {
