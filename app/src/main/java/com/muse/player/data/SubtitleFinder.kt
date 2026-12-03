@@ -36,6 +36,11 @@ object SubtitleFinder {
             .map { it.absolutePath }
     }
 
+    /** 目录内容变化（如下载了同名字幕）后清掉缓存，下次查找才能看到新文件 */
+    fun invalidate() {
+        dirCache.clear()
+    }
+
     /**
      * 远程视频（SMB / FTP / WebDAV）的同名字幕查找。
      * 播放地址形如 muse+smb://<serverId>/dir/movie.mkv，凭据仍从本机配置读取。

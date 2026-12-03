@@ -1380,6 +1380,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 source.copyTo(target, overwrite = true)
                 target
             }
+        }.also {
+            // 目录里多了新字幕，清掉字幕查找缓存，下次播放同一视频才能自动加载
+            SubtitleFinder.invalidate()
         }.getOrNull()
     }
 
