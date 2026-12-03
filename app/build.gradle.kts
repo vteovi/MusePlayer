@@ -12,8 +12,8 @@ android {
         applicationId = "com.muse.player"
         minSdk = 24
         targetSdk = 34
-        versionCode = 174
-        versionName = "2.11.0"
+        versionCode = 176
+        versionName = "2.12.1"
         vectorDrawables { useSupportLibrary = true }
     }
 
