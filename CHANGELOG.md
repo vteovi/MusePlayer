@@ -3,6 +3,11 @@
 记录格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 每次改动都单独升版本号：新增功能升 MINOR，修复与 UI 微调升 PATCH。
 
+## [2.12.6] - 2026-12-03
+
+### 优化
+- 播放失败提示统一附带底层异常信息，`ERROR_CODE_UNSPECIFIED` 也能看到具体原因，便于排查是源站还是播放器内部问题
+
 ## [2.12.5] - 2026-12-03
 
 ### 新增

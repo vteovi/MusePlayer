@@ -824,15 +824,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED -> "不支持该播放列表格式"
             PlaybackException.ERROR_CODE_DECODING_FAILED -> "视频解码失败，设备可能不支持该编码格式"
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> "无法初始化视频解码器"
+            PlaybackException.ERROR_CODE_UNSPECIFIED -> "播放器内部错误（ERROR_CODE_UNSPECIFIED）"
             else -> error.errorCodeName
         }
-        val detail = if (error.errorCode in 2000..2999) {
-            generateSequence(error.cause) { it.cause }
-                .mapNotNull { it.message?.trim()?.takeIf(String::isNotEmpty) }
-                .firstOrNull()
-        } else {
-            null
-        }
+        // 附带底层异常信息：网络错误多为源站问题，未分类错误则能看出是哪一层抛出的
+        val detail = generateSequence(error.cause) { it.cause }
+            .mapNotNull { it.message?.trim()?.takeIf(String::isNotEmpty) }
+            .firstOrNull()
         // 连接被拒多半是源站 CDN 节点故障或该端口被网络屏蔽，给出可操作的提示
         val hint = if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) {
             "，源站服务器或节点可能故障，可稍后重试或换一个源"
