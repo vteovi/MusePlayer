@@ -3,6 +3,11 @@
 记录格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 每次改动都单独升版本号：新增功能升 MINOR，修复与 UI 微调升 PATCH。
 
+## [2.12.10] - 2026-12-03
+
+### 修复
+- 调整字幕延迟后播放失败（`ERROR_CODE_UNSPECIFIED` + 空指针，`SubtitleOutputBuffer.getNextEventTimeIndex`）：字幕解码的结束标记缓冲区被平移时间后丢失结束标记，被当成普通字幕读取；现在结束缓冲区不再平移，并原样保留缓冲标记
+
 ## [2.12.9] - 2026-12-03
 
 ### 优化
