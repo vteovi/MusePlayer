@@ -3,6 +3,7 @@ package com.muse.player.playback
 import android.content.Context
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
@@ -77,7 +78,11 @@ private class OffsetSubtitleDecoder(
     override fun dequeueOutputBuffer(): SubtitleOutputBuffer? {
         val buffer = delegate.dequeueOutputBuffer() ?: return null
         val offsetUs = SubtitleOffset.offsetUs
-        return if (offsetUs == 0L) buffer else ShiftedSubtitleBuffer(buffer, offsetUs)
+        // 结束标记缓冲区没有字幕内容，平移后会丢掉结束标记，之后被当成普通字幕读取导致空指针
+        if (offsetUs == 0L || buffer.isEndOfStream || buffer.timeUs == C.TIME_END_OF_SOURCE) {
+            return buffer
+        }
+        return ShiftedSubtitleBuffer(buffer, offsetUs)
     }
 
     override fun flush() = delegate.flush()

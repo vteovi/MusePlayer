@@ -103,7 +103,9 @@ data class PlayerUiState(
     val onlineSubtitleLoading: Boolean = false,
     val onlineSubtitleDownloading: Boolean = false,
     val onlineSubtitleError: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    // 完整异常与堆栈，只用于「复制」按钮，便于反馈问题时定位
+    val errorDetail: String = ""
 )
 
 @OptIn(UnstableApi::class)
@@ -164,6 +166,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _state.update {
                 it.copy(
                     error = errorMessage(error),
+                    errorDetail = errorDetail(error),
                     isBuffering = false
                 )
             }
@@ -722,6 +725,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** 「复制」按钮用的完整异常信息：错误码 + 异常链 + 堆栈，便于反馈时定位 */
+    private fun errorDetail(error: PlaybackException): String = buildString {
+        append("PlaybackException ").append(error.errorCodeName)
+            .append(" (").append(error.errorCode).append(")\n")
+        var cause: Throwable? = error
+        var depth = 0
+        while (cause != null && depth < 5) {
+            append(cause.javaClass.name).append(": ").append(cause.message ?: "").append('\n')
+            cause.stackTrace.take(15).forEach { frame -> append("  at ").append(frame).append('\n') }
+            val next = cause.cause
+            cause = if (next === cause) null else next
+            depth++
+        }
+    }
+
     /** 当前视频轨的 codecs 字符串，例如 hvc1.2.4.L120.90 */
     private fun videoCodecStrings(): List<String> {
         val p = player ?: return emptyList()
@@ -824,15 +842,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED -> "不支持该播放列表格式"
             PlaybackException.ERROR_CODE_DECODING_FAILED -> "视频解码失败，设备可能不支持该编码格式"
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> "无法初始化视频解码器"
+            PlaybackException.ERROR_CODE_UNSPECIFIED -> "播放器内部错误（ERROR_CODE_UNSPECIFIED）"
             else -> error.errorCodeName
         }
-        val detail = if (error.errorCode in 2000..2999) {
-            generateSequence(error.cause) { it.cause }
-                .mapNotNull { it.message?.trim()?.takeIf(String::isNotEmpty) }
-                .firstOrNull()
-        } else {
-            null
-        }
+        // 附带底层异常信息：网络错误多为源站问题，未分类错误则能看出是哪一层抛出的
+        val detail = generateSequence(error.cause) { it.cause }
+            .mapNotNull { it.message?.trim()?.takeIf(String::isNotEmpty) }
+            .firstOrNull()
         // 连接被拒多半是源站 CDN 节点故障或该端口被网络屏蔽，给出可操作的提示
         val hint = if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) {
             "，源站服务器或节点可能故障，可稍后重试或换一个源"
@@ -1145,11 +1161,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      * 拖动调节时先只记录，松手后调用这里统一定位一次，避免反复跳转造成画面暂停与缓冲转圈。
      */
     fun refreshSubtitleTiming() {
-        player?.let { controller ->
-            // 这次定位只为刷新字幕，短时间内的缓冲状态不显示转圈
-            suppressBufferingUntil = android.os.SystemClock.elapsedRealtime() + 800
-            controller.seekTo((controller.currentPosition + 1).coerceAtLeast(0L))
+        val controller = player ?: return
+        if (controller.playbackState == Player.STATE_IDLE) return
+        val params = controller.trackSelectionParameters
+        if (params.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) return
+        // 直播没有稳定时间轴，定位会打乱直播窗口：改为切换一次文字轨，让解码器重新解出字幕
+        if (controller.isCurrentMediaItemLive || controller.duration <= 0L) {
+            controller.trackSelectionParameters = params.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+            viewModelScope.launch {
+                // MediaController 会合并连续的轨道参数更新，隔一帧再开启才能保证真正切换
+                delay(80L)
+                player?.let { current ->
+                    current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .build()
+                }
+            }
+            return
         }
+        // 点播：定位 1 毫秒迫使字幕重新解码；这次定位只为刷新字幕，短时间内不显示缓冲转圈
+        suppressBufferingUntil = android.os.SystemClock.elapsedRealtime() + 800
+        controller.seekTo((controller.currentPosition + 1).coerceAtLeast(0L))
     }
 
     /** 循环模式：关闭 → 列表循环 → 单曲循环 → 关闭 */

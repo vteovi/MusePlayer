@@ -43,9 +43,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBars
@@ -56,9 +58,13 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -86,6 +92,7 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -94,6 +101,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -111,6 +119,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,6 +135,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -1613,7 +1623,12 @@ fun PlayerScreen(
                 Row {
                     TextButton(onClick = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(ClipData.newPlainText(ERROR_CLIP_LABEL, error))
+                        clipboard?.setPrimaryClip(
+                            ClipData.newPlainText(
+                                ERROR_CLIP_LABEL,
+                                state.errorDetail.ifBlank { error }
+                            )
+                        )
                     }) { Text("复制") }
                     TextButton(onClick = viewModel::retry) { Text("重试") }
                     TextButton(onClick = {
@@ -2014,8 +2029,8 @@ private fun SheetHint(text: String) {
 }
 
 private val ONLINE_SUBTITLE_PROVIDERS = listOf(
-    OnlineSubtitleSource.OPEN_SUBTITLES,
-    OnlineSubtitleSource.XUNLEI
+    OnlineSubtitleSource.XUNLEI,
+    OnlineSubtitleSource.OPEN_SUBTITLES
 )
 
 private val ONLINE_SUBTITLE_LANGUAGES = listOf(
@@ -2039,9 +2054,10 @@ private fun OnlineSubtitleSheet(
 ) {
     var query by remember { mutableStateOf(initialQuery) }
     var language by remember { mutableStateOf("chi") }
-    var provider by remember { mutableStateOf(OnlineSubtitleSource.OPEN_SUBTITLES) }
+    var provider by remember { mutableStateOf(OnlineSubtitleSource.XUNLEI) }
     var searched by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     // 打开时按当前片名自动搜索一次，用户改关键词后可手动重搜
     LaunchedEffect(Unit) {
@@ -2051,159 +2067,168 @@ private fun OnlineSubtitleSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier
+                .fillMaxWidth()
+                // 条件区固定在顶部，结果区单独滚动；固定占屏幕大部分高度，小屏也能看全
+                .fillMaxHeight(0.92f)
                 .navigationBarsPadding()
-                .padding(bottom = 16.dp)
+                .imePadding()
         ) {
             SheetTitle("查找在线字幕")
-            Text(
-                text = "字幕来源",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 24.dp, bottom = 6.dp)
-            )
-            Row(
-                modifier = Modifier.padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ONLINE_SUBTITLE_PROVIDERS.forEach { item ->
-                    val selected = provider == item
-                    Surface(
-                        onClick = {
-                            if (provider != item) {
-                                provider = item
-                                if (searched) onSearch(query, language, item)
-                            }
-                        },
-                        shape = RoundedCornerShape(50),
-                        color = if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    ) {
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text("片名关键词") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                TextButton(
-                    enabled = !state.onlineSubtitleLoading && !state.onlineSubtitleDownloading,
-                    onClick = {
-                        searched = true
-                        onSearch(query, language, provider)
-                    }
-                ) { Text("搜索") }
-            }
-            if (provider == OnlineSubtitleSource.OPEN_SUBTITLES) {
-                Text(
-                    text = "字幕语言",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 6.dp)
-                )
+                // 来源：窄屏上横向滚动，不会折行挤占高度
                 Row(
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ONLINE_SUBTITLE_LANGUAGES.forEach { (id, label) ->
-                        val selected = language == id
-                        Surface(
+                    Text(
+                        text = "来源",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    ONLINE_SUBTITLE_PROVIDERS.forEach { item ->
+                        SubtitleChoiceChip(
+                            label = item.label,
+                            selected = provider == item,
                             onClick = {
-                                if (language != id) {
-                                    language = id
-                                    if (searched) onSearch(query, id, provider)
+                                if (provider != item) {
+                                    provider = item
+                                    if (searched) onSearch(query, language, item)
                                 }
-                            },
-                            shape = RoundedCornerShape(50),
-                            color = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-            } else {
-                Text(
-                    text = "迅雷字幕库不支持按语言筛选，结果里会标明语言",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp)
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            when {
-                state.onlineSubtitleLoading -> OnlineSubtitleStatus("正在搜索字幕…")
-                state.onlineSubtitles.isEmpty() -> {
-                    val message = state.onlineSubtitleError
-                        ?: if (searched) "没有找到匹配的字幕，可以换个片名或语言试试" else null
-                    if (message != null) {
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (state.onlineSubtitleError != null) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 24.dp)
+                            }
                         )
                     }
                 }
-                else -> Column {
-                    Text(
-                        text = "找到 ${state.onlineSubtitles.size} 条字幕，点击任意一条下载并加载",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("片名关键词") },
+                        // 片名可能很长：允许折成多行，光标和选择手柄能拖到文字末尾
+                        minLines = 1,
+                        maxLines = 3,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                searched = true
+                                onSearch(query, language, provider)
+                            }
+                        ),
+                        modifier = Modifier.weight(1f)
                     )
-                    LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
-                        itemsIndexed(state.onlineSubtitles) { _, item ->
-                            OnlineSubtitleRow(
-                                item = item,
-                                enabled = !state.onlineSubtitleDownloading,
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        enabled = !state.onlineSubtitleLoading && !state.onlineSubtitleDownloading,
+                        onClick = {
+                            searched = true
+                            onSearch(query, language, provider)
+                        }
+                    ) { Text("搜索") }
+                }
+                if (provider == OnlineSubtitleSource.OPEN_SUBTITLES) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "语言",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        ONLINE_SUBTITLE_LANGUAGES.forEach { (id, label) ->
+                            SubtitleChoiceChip(
+                                label = label,
+                                selected = language == id,
                                 onClick = {
-                                    scope.launch { if (onDownload(item)) onApplied() }
+                                    if (language != id) {
+                                        language = id
+                                        if (searched) onSearch(query, id, provider)
+                                    }
                                 }
                             )
-                            HorizontalDivider(Modifier.padding(horizontal = 24.dp))
                         }
                     }
                 }
             }
-            if (state.onlineSubtitleDownloading) OnlineSubtitleStatus("正在下载字幕…")
-            Text(
-                text = "字幕来自 ${provider.label}，选择后下载到本地并立即加载",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp)
-            )
+            Spacer(Modifier.height(8.dp))
+            when {
+                state.onlineSubtitleLoading -> OnlineSubtitleStatus("正在搜索字幕…")
+                state.onlineSubtitleDownloading -> OnlineSubtitleStatus("正在下载字幕…")
+            }
+            if (state.onlineSubtitles.isEmpty()) {
+                val message = state.onlineSubtitleError
+                    ?: if (searched && !state.onlineSubtitleLoading) {
+                        "没有找到匹配的字幕，可以换个片名或语言试试"
+                    } else {
+                        null
+                    }
+                if (message != null) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.onlineSubtitleError != null) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+            } else {
+                Text(
+                    text = "找到 ${state.onlineSubtitles.size} 条字幕，点击任意一条下载并加载",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp)
+                )
+                LazyColumn(modifier = Modifier.weight(1f)) {
+                    itemsIndexed(state.onlineSubtitles) { _, item ->
+                        OnlineSubtitleRow(
+                            item = item,
+                            enabled = !state.onlineSubtitleDownloading,
+                            onClick = {
+                                scope.launch { if (onDownload(item)) onApplied() }
+                            }
+                        )
+                        HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+                    }
+                    item { Spacer(Modifier.height(16.dp)) }
+                }
+            }
         }
+    }
+}
+
+/** 字幕来源 / 语言选择胶囊 */
+@Composable
+private fun SubtitleChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
+        else MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
     }
 }
 
@@ -2348,6 +2373,12 @@ private fun SubtitleDelayInputDialog(
     // 每次打开都按当前基准重新初始化
     var text by remember { mutableStateOf(formatSecondsInput(baseMs)) }
     val inputMs = text.trim().toFloatOrNull()?.times(1000f)?.roundToInt()?.toLong()
+    // 步进按钮：在当前输入值上 ±0.5 秒
+    val stepBy: (Long) -> Unit = { delta ->
+        val current = text.trim().toFloatOrNull()?.times(1000f)?.roundToInt()?.toLong() ?: 0L
+        val next = (current + delta).coerceIn(-300_000L, 300_000L)
+        text = "%.1f".format(next / 1000f)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2379,8 +2410,26 @@ private fun SubtitleDelayInputDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    RepeatStepButton(
+                        label = "−0.5 秒",
+                        onStep = { stepBy(-500L) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    RepeatStepButton(
+                        label = "+0.5 秒",
+                        onStep = { stepBy(500L) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 Text(
-                    text = "正数字幕延后出现，负数提前；滑块与长按字幕按钮滑动都在此基准上下 10 秒内调节",
+                    text = "正数字幕延后出现，负数提前；点按钮按 0.5 秒步进，长按连续调整；" +
+                        "滑块与长按字幕按钮滑动都在此基准上下 10 秒内调节",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp)
@@ -2397,6 +2446,38 @@ private fun SubtitleDelayInputDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
+}
+
+/** 步进按钮：点一下走一步，按住不放则连续走步 */
+@Composable
+private fun RepeatStepButton(
+    label: String,
+    onStep: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val latestStep by rememberUpdatedState(onStep)
+    // 长按已进入连续步进后，松手时按钮自带的点击不再重复加一次
+    var repeating by remember { mutableStateOf(false) }
+    LaunchedEffect(pressed) {
+        if (!pressed) return@LaunchedEffect
+        repeating = false
+        delay(400)
+        repeating = true
+        while (true) {
+            latestStep()
+            delay(120)
+        }
+    }
+    Button(
+        onClick = {
+            if (!repeating) latestStep()
+            repeating = false
+        },
+        modifier = modifier,
+        interactionSource = interaction
+    ) { Text(label) }
 }
 
 /** 手动输入框显示用：0 时留空，其余显示一位小数的秒数 */
