@@ -3,6 +3,11 @@
 记录格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 每次改动都单独升版本号：新增功能升 MINOR，修复与 UI 微调升 PATCH。
 
+## [2.12.7] - 2026-12-03
+
+### 修复
+- 直播流上加载外挂字幕后再调字幕延迟，可能弹「播放失败：ERROR_CODE_UNSPECIFIED」：直播不再用定位刷新字幕（会打乱直播窗口），改为切换一次字幕轨刷新；点播仍用定位刷新
+
 ## [2.12.6] - 2026-12-03
 
 ### 优化

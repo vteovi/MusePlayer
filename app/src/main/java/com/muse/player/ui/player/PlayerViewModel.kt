@@ -1143,11 +1143,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      * 拖动调节时先只记录，松手后调用这里统一定位一次，避免反复跳转造成画面暂停与缓冲转圈。
      */
     fun refreshSubtitleTiming() {
-        player?.let { controller ->
-            // 这次定位只为刷新字幕，短时间内的缓冲状态不显示转圈
-            suppressBufferingUntil = android.os.SystemClock.elapsedRealtime() + 800
-            controller.seekTo((controller.currentPosition + 1).coerceAtLeast(0L))
+        val controller = player ?: return
+        if (controller.playbackState == Player.STATE_IDLE) return
+        // 直播没有稳定时间轴：定位刷新会打乱直播窗口、甚至报内部错误，
+        // 改为切换一次字幕轨开关，让解码器按当前时间重新解出字幕
+        if (controller.isCurrentMediaItemLive || controller.duration <= 0L) {
+            val params = controller.trackSelectionParameters
+            controller.trackSelectionParameters = params.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+            controller.trackSelectionParameters = params.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .build()
+            return
         }
+        // 这次定位只为刷新字幕，短时间内的缓冲状态不显示转圈
+        suppressBufferingUntil = android.os.SystemClock.elapsedRealtime() + 800
+        controller.seekTo((controller.currentPosition + 1).coerceAtLeast(0L))
     }
 
     /** 循环模式：关闭 → 列表循环 → 单曲循环 → 关闭 */
