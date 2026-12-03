@@ -3,6 +3,11 @@
 记录格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 每次改动都单独升版本号：新增功能升 MINOR，修复与 UI 微调升 PATCH。
 
+## [2.12.8] - 2026-12-03
+
+### 修复
+- 调字幕延迟时报「ERROR_CODE_UNSPECIFIED（Attempt to invoke ... getClass() on a null object reference）」：字幕刷新不再用定位（在直播 / 合并字幕的时间轴上会打乱进度并抛内部异常），统一改为切换一次文字轨，让解码器按新偏移从当前位置重新解出字幕
+
 ## [2.12.7] - 2026-12-03
 
 ### 修复

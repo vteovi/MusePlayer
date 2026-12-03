@@ -143,8 +143,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
     private val vlc: VlcEngine by vlcHolder
     private var usingVlc = false
-    // 刷新字幕等内部定位期间，暂不显示缓冲转圈
-    private var suppressBufferingUntil = 0L
     // 兼容引擎已应用的字幕字号，设置变化时重新打开当前媒体
     private var appliedSubtitleSize = SettingsRepository.state.value.subtitleSize
 
@@ -910,8 +908,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     ?: entries.getOrNull(player.currentMediaItemIndex)?.title
                     ?: "",
                 isPlaying = player.isPlaying,
-                isBuffering = player.playbackState == Player.STATE_BUFFERING &&
-                    android.os.SystemClock.elapsedRealtime() >= suppressBufferingUntil,
+                isBuffering = player.playbackState == Player.STATE_BUFFERING,
                 positionMs = player.currentPosition.coerceAtLeast(0),
                 durationMs = duration,
                 hasPrev = player.hasPreviousMediaItem(),
@@ -1145,21 +1142,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun refreshSubtitleTiming() {
         val controller = player ?: return
         if (controller.playbackState == Player.STATE_IDLE) return
-        // 直播没有稳定时间轴：定位刷新会打乱直播窗口、甚至报内部错误，
-        // 改为切换一次字幕轨开关，让解码器按当前时间重新解出字幕
-        if (controller.isCurrentMediaItemLive || controller.duration <= 0L) {
-            val params = controller.trackSelectionParameters
-            controller.trackSelectionParameters = params.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .build()
-            controller.trackSelectionParameters = params.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .build()
-            return
+        val params = controller.trackSelectionParameters
+        if (params.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) return
+        // 统一用「关闭再开启文字轨」刷新字幕，不再定位：
+        // 定位会在直播 / 合并字幕的时间轴上打乱进度甚至抛内部异常（ERROR_CODE_UNSPECIFIED），
+        // 切换轨道同样能让解码器按新偏移从当前时间重新解出字幕
+        controller.trackSelectionParameters = params.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .build()
+        viewModelScope.launch {
+            // MediaController 会对连续的轨道参数更新做合并，隔一帧再开启才能保证真正切换
+            delay(80L)
+            player?.let { current ->
+                current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+            }
         }
-        // 这次定位只为刷新字幕，短时间内的缓冲状态不显示转圈
-        suppressBufferingUntil = android.os.SystemClock.elapsedRealtime() + 800
-        controller.seekTo((controller.currentPosition + 1).coerceAtLeast(0L))
     }
 
     /** 循环模式：关闭 → 列表循环 → 单曲循环 → 关闭 */
