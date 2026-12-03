@@ -60,6 +60,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -90,6 +92,7 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -116,6 +119,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -2364,6 +2368,12 @@ private fun SubtitleDelayInputDialog(
     // 每次打开都按当前基准重新初始化
     var text by remember { mutableStateOf(formatSecondsInput(baseMs)) }
     val inputMs = text.trim().toFloatOrNull()?.times(1000f)?.roundToInt()?.toLong()
+    // 步进按钮：在当前输入值上 ±0.5 秒
+    val stepBy: (Long) -> Unit = { delta ->
+        val current = text.trim().toFloatOrNull()?.times(1000f)?.roundToInt()?.toLong() ?: 0L
+        val next = (current + delta).coerceIn(-300_000L, 300_000L)
+        text = "%.1f".format(next / 1000f)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2395,8 +2405,26 @@ private fun SubtitleDelayInputDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    RepeatStepButton(
+                        label = "−0.5 秒",
+                        onStep = { stepBy(-500L) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    RepeatStepButton(
+                        label = "+0.5 秒",
+                        onStep = { stepBy(500L) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 Text(
-                    text = "正数字幕延后出现，负数提前；滑块与长按字幕按钮滑动都在此基准上下 10 秒内调节",
+                    text = "正数字幕延后出现，负数提前；点按钮按 0.5 秒步进，长按连续调整；" +
+                        "滑块与长按字幕按钮滑动都在此基准上下 10 秒内调节",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp)
@@ -2413,6 +2441,38 @@ private fun SubtitleDelayInputDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
+}
+
+/** 步进按钮：点一下走一步，按住不放则连续走步 */
+@Composable
+private fun RepeatStepButton(
+    label: String,
+    onStep: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val latestStep by rememberUpdatedState(onStep)
+    // 长按已进入连续步进后，松手时按钮自带的点击不再重复加一次
+    var repeating by remember { mutableStateOf(false) }
+    LaunchedEffect(pressed) {
+        if (!pressed) return@LaunchedEffect
+        repeating = false
+        delay(400)
+        repeating = true
+        while (true) {
+            latestStep()
+            delay(120)
+        }
+    }
+    Button(
+        onClick = {
+            if (!repeating) latestStep()
+            repeating = false
+        },
+        modifier = modifier,
+        interactionSource = interaction
+    ) { Text(label) }
 }
 
 /** 手动输入框显示用：0 时留空，其余显示一位小数的秒数 */
