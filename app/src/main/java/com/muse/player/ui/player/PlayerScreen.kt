@@ -43,9 +43,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBars
@@ -56,6 +58,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -94,6 +97,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -2042,6 +2046,7 @@ private fun OnlineSubtitleSheet(
     var provider by remember { mutableStateOf(OnlineSubtitleSource.OPEN_SUBTITLES) }
     var searched by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     // 打开时按当前片名自动搜索一次，用户改关键词后可手动重搜
     LaunchedEffect(Unit) {
@@ -2051,159 +2056,159 @@ private fun OnlineSubtitleSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier
+                .fillMaxWidth()
+                // 条件区固定在顶部，结果区单独滚动；固定占屏幕大部分高度，小屏也能看全
+                .fillMaxHeight(0.92f)
                 .navigationBarsPadding()
-                .padding(bottom = 16.dp)
+                .imePadding()
         ) {
             SheetTitle("查找在线字幕")
-            Text(
-                text = "字幕来源",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 24.dp, bottom = 6.dp)
-            )
-            Row(
-                modifier = Modifier.padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ONLINE_SUBTITLE_PROVIDERS.forEach { item ->
-                    val selected = provider == item
-                    Surface(
-                        onClick = {
-                            if (provider != item) {
-                                provider = item
-                                if (searched) onSearch(query, language, item)
-                            }
-                        },
-                        shape = RoundedCornerShape(50),
-                        color = if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    ) {
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text("片名关键词") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                TextButton(
-                    enabled = !state.onlineSubtitleLoading && !state.onlineSubtitleDownloading,
-                    onClick = {
-                        searched = true
-                        onSearch(query, language, provider)
-                    }
-                ) { Text("搜索") }
-            }
-            if (provider == OnlineSubtitleSource.OPEN_SUBTITLES) {
-                Text(
-                    text = "字幕语言",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 6.dp)
-                )
+                // 来源：窄屏上横向滚动，不会折行挤占高度
                 Row(
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ONLINE_SUBTITLE_LANGUAGES.forEach { (id, label) ->
-                        val selected = language == id
-                        Surface(
+                    Text(
+                        text = "来源",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    ONLINE_SUBTITLE_PROVIDERS.forEach { item ->
+                        SubtitleChoiceChip(
+                            label = item.label,
+                            selected = provider == item,
                             onClick = {
-                                if (language != id) {
-                                    language = id
-                                    if (searched) onSearch(query, id, provider)
+                                if (provider != item) {
+                                    provider = item
+                                    if (searched) onSearch(query, language, item)
                                 }
-                            },
-                            shape = RoundedCornerShape(50),
-                            color = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-            } else {
-                Text(
-                    text = "迅雷字幕库不支持按语言筛选，结果里会标明语言",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp)
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            when {
-                state.onlineSubtitleLoading -> OnlineSubtitleStatus("正在搜索字幕…")
-                state.onlineSubtitles.isEmpty() -> {
-                    val message = state.onlineSubtitleError
-                        ?: if (searched) "没有找到匹配的字幕，可以换个片名或语言试试" else null
-                    if (message != null) {
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (state.onlineSubtitleError != null) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 24.dp)
+                            }
                         )
                     }
                 }
-                else -> Column {
-                    Text(
-                        text = "找到 ${state.onlineSubtitles.size} 条字幕，点击任意一条下载并加载",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("片名关键词") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
                     )
-                    LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
-                        itemsIndexed(state.onlineSubtitles) { _, item ->
-                            OnlineSubtitleRow(
-                                item = item,
-                                enabled = !state.onlineSubtitleDownloading,
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        enabled = !state.onlineSubtitleLoading && !state.onlineSubtitleDownloading,
+                        onClick = {
+                            searched = true
+                            onSearch(query, language, provider)
+                        }
+                    ) { Text("搜索") }
+                }
+                if (provider == OnlineSubtitleSource.OPEN_SUBTITLES) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "语言",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        ONLINE_SUBTITLE_LANGUAGES.forEach { (id, label) ->
+                            SubtitleChoiceChip(
+                                label = label,
+                                selected = language == id,
                                 onClick = {
-                                    scope.launch { if (onDownload(item)) onApplied() }
+                                    if (language != id) {
+                                        language = id
+                                        if (searched) onSearch(query, id, provider)
+                                    }
                                 }
                             )
-                            HorizontalDivider(Modifier.padding(horizontal = 24.dp))
                         }
                     }
                 }
             }
-            if (state.onlineSubtitleDownloading) OnlineSubtitleStatus("正在下载字幕…")
-            Text(
-                text = "字幕来自 ${provider.label}，选择后下载到本地并立即加载",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp)
-            )
+            Spacer(Modifier.height(8.dp))
+            when {
+                state.onlineSubtitleLoading -> OnlineSubtitleStatus("正在搜索字幕…")
+                state.onlineSubtitleDownloading -> OnlineSubtitleStatus("正在下载字幕…")
+            }
+            if (state.onlineSubtitles.isEmpty()) {
+                val message = state.onlineSubtitleError
+                    ?: if (searched && !state.onlineSubtitleLoading) {
+                        "没有找到匹配的字幕，可以换个片名或语言试试"
+                    } else {
+                        null
+                    }
+                if (message != null) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.onlineSubtitleError != null) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+            } else {
+                Text(
+                    text = "找到 ${state.onlineSubtitles.size} 条字幕，点击任意一条下载并加载",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp)
+                )
+                LazyColumn(modifier = Modifier.weight(1f)) {
+                    itemsIndexed(state.onlineSubtitles) { _, item ->
+                        OnlineSubtitleRow(
+                            item = item,
+                            enabled = !state.onlineSubtitleDownloading,
+                            onClick = {
+                                scope.launch { if (onDownload(item)) onApplied() }
+                            }
+                        )
+                        HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+                    }
+                    item { Spacer(Modifier.height(16.dp)) }
+                }
+            }
         }
+    }
+}
+
+/** 字幕来源 / 语言选择胶囊 */
+@Composable
+private fun SubtitleChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
+        else MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
     }
 }
 
