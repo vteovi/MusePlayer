@@ -62,6 +62,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -130,6 +131,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -2018,8 +2020,8 @@ private fun SheetHint(text: String) {
 }
 
 private val ONLINE_SUBTITLE_PROVIDERS = listOf(
-    OnlineSubtitleSource.OPEN_SUBTITLES,
-    OnlineSubtitleSource.XUNLEI
+    OnlineSubtitleSource.XUNLEI,
+    OnlineSubtitleSource.OPEN_SUBTITLES
 )
 
 private val ONLINE_SUBTITLE_LANGUAGES = listOf(
@@ -2043,7 +2045,7 @@ private fun OnlineSubtitleSheet(
 ) {
     var query by remember { mutableStateOf(initialQuery) }
     var language by remember { mutableStateOf("chi") }
-    var provider by remember { mutableStateOf(OnlineSubtitleSource.OPEN_SUBTITLES) }
+    var provider by remember { mutableStateOf(OnlineSubtitleSource.XUNLEI) }
     var searched by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -2103,7 +2105,16 @@ private fun OnlineSubtitleSheet(
                         value = query,
                         onValueChange = { query = it },
                         label = { Text("片名关键词") },
-                        singleLine = true,
+                        // 片名可能很长：允许折成多行，光标和选择手柄能拖到文字末尾
+                        minLines = 1,
+                        maxLines = 3,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                searched = true
+                                onSearch(query, language, provider)
+                            }
+                        ),
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(8.dp))
