@@ -1,6 +1,7 @@
 package com.muse.player.ui.player
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -73,6 +74,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -2601,11 +2603,27 @@ private fun DeviceInfoOverlay(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var clock by remember { mutableStateOf("") }
     var battery by remember { mutableIntStateOf(-1) }
+    var charging by remember { mutableStateOf(false) }
+
+    // 电量与充电状态跟随系统广播，插拔充电器时立即刷新图标
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                battery = batteryPercent(intent)
+                charging = isCharging(intent)
+            }
+        }
+        context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let {
+            battery = batteryPercent(it)
+            charging = isCharging(it)
+        }
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+
     LaunchedEffect(Unit) {
         val format = SimpleDateFormat("HH:mm", Locale.getDefault())
         while (true) {
             clock = format.format(Date())
-            battery = readBatteryPercent(context)
             // 时钟按分钟变化，10 秒轮询足够且不费电
             delay(10_000)
         }
@@ -2619,6 +2637,15 @@ private fun DeviceInfoOverlay(modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (battery >= 0) {
+            // 充电中才显示闪电图标，未充电时保持原样
+            if (charging) {
+                Icon(
+                    imageVector = Icons.Rounded.BatteryChargingFull,
+                    contentDescription = "充电中",
+                    tint = Color(0xFF7ED37E),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
             Text(
                 text = "$battery%",
                 color = Color.White,
@@ -2635,10 +2662,17 @@ private fun DeviceInfoOverlay(modifier: Modifier = Modifier) {
     }
 }
 
-private fun readBatteryPercent(context: Context): Int {
-    val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        ?: return -1
+/** 从电量广播中读取剩余电量百分比，读取失败返回 -1 */
+private fun batteryPercent(intent: Intent): Int {
     val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
     val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
     return if (level >= 0 && scale > 0) level * 100 / scale else -1
+}
+
+/** 是否正在充电（含充满后仍插着充电器的情况） */
+private fun isCharging(intent: Intent): Boolean {
+    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+    if (status == BatteryManager.BATTERY_STATUS_CHARGING) return true
+    val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+    return status == BatteryManager.BATTERY_STATUS_FULL && plugged != 0
 }
