@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -51,6 +52,8 @@ class PlayerActivity : ComponentActivity() {
     private var pipExited = false
     // 小窗当前使用的画面比例，画面尺寸变化（如插播广告）时据此更新
     private var pipAspectRatio: Rational? = null
+    // 当前是否处于画中画，小窗里不显示播放信息
+    private val inPip = mutableStateOf(false)
     // 是否因为「疑似关闭小窗」而暂停过：回全屏时据此恢复播放，避免误暂停
     private var pausedForPipExit = false
     private val handler = Handler(Looper.getMainLooper())
@@ -98,7 +101,8 @@ class PlayerActivity : ComponentActivity() {
                             finish()
                         },
                         onOpenSettings = { overlay = 1 },
-                        backHandlerEnabled = overlay == 0
+                        backHandlerEnabled = overlay == 0,
+                        inPictureInPicture = inPip.value
                     )
                     when (overlay) {
                         1 -> SettingsScreen(
@@ -369,6 +373,7 @@ class PlayerActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pipExited = !isInPictureInPictureMode
+        inPip.value = isInPictureInPictureMode
         if (isInPictureInPictureMode) {
             // 重新进入小窗：撤掉上一次退出小窗留下的检查，避免在小窗里被误暂停
             handler.removeCallbacks(pipPauseCheck)

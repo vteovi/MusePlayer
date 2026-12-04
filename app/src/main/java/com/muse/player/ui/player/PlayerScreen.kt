@@ -1,6 +1,7 @@
 package com.muse.player.ui.player
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -42,6 +43,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +54,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -73,6 +76,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -145,6 +149,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -220,7 +225,9 @@ fun PlayerScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     // 设置页覆盖在播放页之上时，播放页不响应返回键
-    backHandlerEnabled: Boolean = true
+    backHandlerEnabled: Boolean = true,
+    // 画中画小窗里不显示播放信息，避免叠在视频与系统小窗控件上
+    inPictureInPicture: Boolean = false
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -992,8 +999,8 @@ fun PlayerScreen(
             }
         }
 
-        // 已播放/总时长与电量/时钟：控制栏隐藏时分别显示在左上角与右上角
-        if (settings.showPlaybackInfo && !controlsVisible) {
+        // 已播放/总时长与电量/时钟：控制栏隐藏时分别显示在左上角与右上角，画中画小窗不显示
+        if (settings.showPlaybackInfo && !controlsVisible && !inPictureInPicture) {
             // 圆角屏补偿：大 R 角会把贴边文字切掉，开启后往画面中间挪一段
             val cornerInset = if (settings.cornerCompensation) 20.dp else 4.dp
             PlaybackTimeInfo(
@@ -1001,16 +1008,15 @@ fun PlayerScreen(
                 durationMs = state.durationMs,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .windowInsetsPadding(WindowInsets.displayCutout)
-                    .statusBarsPadding()
-                    .padding(top = 6.dp, start = cornerInset)
+                    // 只避开左侧的刘海/挖孔；不加状态栏内边距，部分老机型隐藏状态栏后仍上报高度会留出空隙
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start))
+                    .padding(top = 4.dp, start = cornerInset)
             )
             DeviceInfoOverlay(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .windowInsetsPadding(WindowInsets.displayCutout)
-                    .statusBarsPadding()
-                    .padding(top = 6.dp, end = cornerInset)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+                    .padding(top = 4.dp, end = cornerInset)
             )
         }
 
@@ -2601,11 +2607,42 @@ private fun DeviceInfoOverlay(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var clock by remember { mutableStateOf("") }
     var battery by remember { mutableIntStateOf(-1) }
+    var charging by remember { mutableStateOf(false) }
+
+    // 插拔电源由系统广播即时通知，收到后立刻重读电量与充电状态
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let {
+                    battery = batteryPercent(it)
+                    charging = isCharging(it)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+
+    // 兜底轮询：个别机型不派发电源广播，每 30 秒对一次电量与充电状态
+    LaunchedEffect(Unit) {
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        while (true) {
+            context.registerReceiver(null, filter)?.let {
+                battery = batteryPercent(it)
+                charging = isCharging(it)
+            }
+            delay(30_000)
+        }
+    }
+
     LaunchedEffect(Unit) {
         val format = SimpleDateFormat("HH:mm", Locale.getDefault())
         while (true) {
             clock = format.format(Date())
-            battery = readBatteryPercent(context)
             // 时钟按分钟变化，10 秒轮询足够且不费电
             delay(10_000)
         }
@@ -2619,6 +2656,15 @@ private fun DeviceInfoOverlay(modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (battery >= 0) {
+            // 充电中才显示闪电图标，未充电时保持原样
+            if (charging) {
+                Icon(
+                    imageVector = Icons.Rounded.BatteryChargingFull,
+                    contentDescription = "充电中",
+                    tint = Color(0xFF7ED37E),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
             Text(
                 text = "$battery%",
                 color = Color.White,
@@ -2635,10 +2681,17 @@ private fun DeviceInfoOverlay(modifier: Modifier = Modifier) {
     }
 }
 
-private fun readBatteryPercent(context: Context): Int {
-    val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        ?: return -1
+/** 从电量广播中读取剩余电量百分比，读取失败返回 -1 */
+private fun batteryPercent(intent: Intent): Int {
     val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
     val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
     return if (level >= 0 && scale > 0) level * 100 / scale else -1
+}
+
+/** 是否正在充电：已插入电源即视为充电中，个别设备再看充电状态 */
+private fun isCharging(intent: Intent): Boolean {
+    val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+    if (plugged != 0) return true
+    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+    return status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
 }
