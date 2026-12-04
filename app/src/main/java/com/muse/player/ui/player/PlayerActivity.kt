@@ -29,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.muse.player.data.PlayEntry
 import com.muse.player.data.SettingsRepository
 import com.muse.player.playback.PlaybackService
@@ -37,6 +39,9 @@ import com.muse.player.ui.settings.SettingsScreen
 import com.muse.player.ui.shortcuts.ShortcutsScreen
 import com.muse.player.ui.theme.MuseTheme
 import com.muse.player.util.NetworkTitles
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 class PlayerActivity : ComponentActivity() {
 
@@ -44,6 +49,8 @@ class PlayerActivity : ComponentActivity() {
 
     // 是否刚退出画中画：回全屏时会在 onResume 清掉，只有界面被结束才保留
     private var pipExited = false
+    // 小窗当前使用的画面比例，画面尺寸变化（如插播广告）时据此更新
+    private var pipAspectRatio: Rational? = null
     // 是否因为「疑似关闭小窗」而暂停过：回全屏时据此恢复播放，避免误暂停
     private var pausedForPipExit = false
     private val handler = Handler(Looper.getMainLooper())
@@ -108,6 +115,19 @@ class PlayerActivity : ComponentActivity() {
                         overlay = if (overlay == 2 || overlay == 3) 1 else 0
                     }
                 }
+            }
+        }
+
+        // 画中画期间跟随画面尺寸变化：部分采集站会在正片前后或中间插广告，
+        // 广告分辨率与正片不同，小窗比例不跟着变就会出现黑边
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.state
+                    .map { it.videoWidth to it.videoHeight }
+                    .distinctUntilChanged()
+                    .collect { (width, height) ->
+                        if (isInPictureInPictureMode) applyPipAspectRatio(width, height)
+                    }
             }
         }
 
@@ -296,10 +316,12 @@ class PlayerActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val size = viewModel.state.value
         val ratio = if (size.videoWidth > 0 && size.videoHeight > 0) {
-            Rational(size.videoWidth, size.videoHeight)
+            pipRatio(size.videoWidth, size.videoHeight)
         } else {
+            pipAspectRatio = null
             Rational(16, 9)
         }
+        pipAspectRatio = ratio
         val params = PictureInPictureParams.Builder()
             .setAspectRatio(ratio)
             .build()
@@ -315,6 +337,32 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** 系统只接受 1:2.39 ~ 2.39:1 的小窗比例，超出范围按边界处理 */
+    private fun pipRatio(width: Int, height: Int): Rational {
+        val ratio = width.toDouble() / height
+        return when {
+            ratio < 1 / 2.39 -> Rational(100, 239)
+            ratio > 2.39 -> Rational(239, 100)
+            else -> Rational(width, height)
+        }
+    }
+
+    private fun applyPipAspectRatio(width: Int, height: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (width <= 0 || height <= 0) return
+        val ratio = pipRatio(width, height)
+        if (ratio == pipAspectRatio) return
+        pipAspectRatio = ratio
+        try {
+            setPictureInPictureParams(
+                PictureInPictureParams.Builder()
+                    .setAspectRatio(ratio)
+                    .build()
+            )
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onPictureInPictureModeChanged(
         isInPictureInPictureMode: Boolean,
         newConfig: Configuration
@@ -325,6 +373,8 @@ class PlayerActivity : ComponentActivity() {
             // 重新进入小窗：撤掉上一次退出小窗留下的检查，避免在小窗里被误暂停
             handler.removeCallbacks(pipPauseCheck)
         } else {
+            // 退出小窗后清掉比例记录，下次进入按当时的画面尺寸重新设置
+            pipAspectRatio = null
             // 「关闭小窗」和「恢复全屏」都会走到这里：恢复全屏会紧接着 onResume，
             // 关闭小窗则不会。稍后检查一次前台状态来区分，避免依赖 isFinishing。
             schedulePipPauseCheck()

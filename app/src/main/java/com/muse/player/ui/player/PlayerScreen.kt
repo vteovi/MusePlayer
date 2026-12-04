@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
@@ -166,6 +168,8 @@ import org.videolan.libvlc.util.VLCVideoLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -986,6 +990,28 @@ fun PlayerScreen(
                 Spacer(Modifier.width(8.dp))
                 Text(hint.text, color = Color.White, fontWeight = FontWeight.Medium)
             }
+        }
+
+        // 已播放/总时长与电量/时钟：控制栏隐藏时分别显示在左上角与右上角
+        if (settings.showPlaybackInfo && !controlsVisible) {
+            // 圆角屏补偿：大 R 角会把贴边文字切掉，开启后往画面中间挪一段
+            val cornerInset = if (settings.cornerCompensation) 20.dp else 4.dp
+            PlaybackTimeInfo(
+                positionMs = state.positionMs,
+                durationMs = state.durationMs,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .statusBarsPadding()
+                    .padding(top = 6.dp, start = cornerInset)
+            )
+            DeviceInfoOverlay(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .statusBarsPadding()
+                    .padding(top = 6.dp, end = cornerInset)
+            )
         }
 
         // 系统栏纯黑背景：状态栏与手势条/虚拟按键区域不再透出视频画面
@@ -2541,4 +2567,78 @@ private fun queryDisplayName(context: Context, uri: Uri): String = try {
     } ?: uri.lastPathSegment ?: "外挂字幕"
 } catch (_: Exception) {
     uri.lastPathSegment ?: "外挂字幕"
+}
+
+/** 左上角的已播放时间 / 总时长，参考 MX Player 的播放信息显示 */
+@Composable
+private fun PlaybackTimeInfo(positionMs: Long, durationMs: Long, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x66000000))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = formatDuration(positionMs),
+            color = Color.White,
+            style = MaterialTheme.typography.labelMedium
+        )
+        if (durationMs > 0) {
+            Text(
+                text = "/ ${formatDuration(durationMs)}",
+                color = Color.White.copy(alpha = 0.75f),
+                style = MaterialTheme.typography.labelMedium
+            )
+        }
+    }
+}
+
+/** 右上角的电量与系统时间 */
+@Composable
+private fun DeviceInfoOverlay(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var clock by remember { mutableStateOf("") }
+    var battery by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(Unit) {
+        val format = SimpleDateFormat("HH:mm", Locale.getDefault())
+        while (true) {
+            clock = format.format(Date())
+            battery = readBatteryPercent(context)
+            // 时钟按分钟变化，10 秒轮询足够且不费电
+            delay(10_000)
+        }
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x66000000))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (battery >= 0) {
+            Text(
+                text = "$battery%",
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium
+            )
+        }
+        if (clock.isNotEmpty()) {
+            Text(
+                text = clock,
+                color = Color.White.copy(alpha = 0.85f),
+                style = MaterialTheme.typography.labelMedium
+            )
+        }
+    }
+}
+
+private fun readBatteryPercent(context: Context): Int {
+    val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        ?: return -1
+    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+    return if (level >= 0 && scale > 0) level * 100 / scale else -1
 }
