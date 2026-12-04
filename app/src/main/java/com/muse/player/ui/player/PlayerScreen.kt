@@ -1,6 +1,7 @@
 package com.muse.player.ui.player
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -146,6 +147,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -2604,17 +2606,42 @@ private fun DeviceInfoOverlay(modifier: Modifier = Modifier) {
     var battery by remember { mutableIntStateOf(-1) }
     var charging by remember { mutableStateOf(false) }
 
-    // 电量与充电状态每 2 秒读取一次系统粘性广播，插拔充电器后图标很快就能更新
+    // 插拔电源由系统广播即时通知，收到后立刻重读电量与充电状态
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let {
+                    battery = batteryPercent(it)
+                    charging = isCharging(it)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+
+    // 兜底轮询：个别机型不派发电源广播，每 30 秒对一次电量与充电状态
     LaunchedEffect(Unit) {
-        val format = SimpleDateFormat("HH:mm", Locale.getDefault())
         val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
         while (true) {
-            clock = format.format(Date())
             context.registerReceiver(null, filter)?.let {
                 battery = batteryPercent(it)
                 charging = isCharging(it)
             }
-            delay(2_000)
+            delay(30_000)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val format = SimpleDateFormat("HH:mm", Locale.getDefault())
+        while (true) {
+            clock = format.format(Date())
+            // 时钟按分钟变化，10 秒轮询足够且不费电
+            delay(10_000)
         }
     }
     Row(
