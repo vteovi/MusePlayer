@@ -225,7 +225,9 @@ fun PlayerScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     // 设置页覆盖在播放页之上时，播放页不响应返回键
-    backHandlerEnabled: Boolean = true
+    backHandlerEnabled: Boolean = true,
+    // 画中画小窗里不显示播放信息，避免叠在视频与系统小窗控件上
+    inPictureInPicture: Boolean = false
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -997,8 +999,8 @@ fun PlayerScreen(
             }
         }
 
-        // 已播放/总时长与电量/时钟：控制栏隐藏时分别显示在左上角与右上角
-        if (settings.showPlaybackInfo && !controlsVisible) {
+        // 已播放/总时长与电量/时钟：控制栏隐藏时分别显示在左上角与右上角，画中画小窗不显示
+        if (settings.showPlaybackInfo && !controlsVisible && !inPictureInPicture) {
             // 圆角屏补偿：大 R 角会把贴边文字切掉，开启后往画面中间挪一段
             val cornerInset = if (settings.cornerCompensation) 20.dp else 4.dp
             PlaybackTimeInfo(
