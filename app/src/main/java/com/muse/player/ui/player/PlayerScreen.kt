@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,6 +54,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -1004,16 +1006,17 @@ fun PlayerScreen(
                 durationMs = state.durationMs,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    // 只避开左侧的刘海/挖孔，不再按裁切区域整体下移，顶部不留空档
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start))
                     .statusBarsPadding()
-                    .padding(top = 6.dp, start = cornerInset)
+                    .padding(top = 4.dp, start = cornerInset)
             )
             DeviceInfoOverlay(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
                     .statusBarsPadding()
-                    .padding(top = 6.dp, end = cornerInset)
+                    .padding(top = 4.dp, end = cornerInset)
             )
         }
 
