@@ -1006,16 +1006,14 @@ fun PlayerScreen(
                 durationMs = state.durationMs,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    // 只避开左侧的刘海/挖孔，不再按裁切区域整体下移，顶部不留空档
+                    // 只避开左侧的刘海/挖孔；不加状态栏内边距，部分老机型隐藏状态栏后仍上报高度会留出空隙
                     .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start))
-                    .statusBarsPadding()
                     .padding(top = 4.dp, start = cornerInset)
             )
             DeviceInfoOverlay(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
-                    .statusBarsPadding()
                     .padding(top = 4.dp, end = cornerInset)
             )
         }
