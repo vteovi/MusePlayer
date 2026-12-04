@@ -992,15 +992,25 @@ fun PlayerScreen(
             }
         }
 
-        // 已播放时间 / 电量 / 时钟：控制栏隐藏时显示，避免与顶栏按钮重叠
+        // 已播放/总时长与电量/时钟：控制栏隐藏时分别显示在左上角与右上角
         if (settings.showPlaybackInfo && !controlsVisible) {
-            PlaybackInfoOverlay(
+            // 圆角屏补偿：大 R 角会把贴边文字切掉，开启后往画面中间挪一段
+            val cornerInset = if (settings.cornerCompensation) 20.dp else 4.dp
+            PlaybackTimeInfo(
                 positionMs = state.positionMs,
+                durationMs = state.durationMs,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .statusBarsPadding()
+                    .padding(top = 6.dp, start = cornerInset)
+            )
+            DeviceInfoOverlay(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .windowInsetsPadding(WindowInsets.displayCutout)
                     .statusBarsPadding()
-                    .padding(top = 6.dp, end = 12.dp)
+                    .padding(top = 6.dp, end = cornerInset)
             )
         }
 
@@ -2559,9 +2569,35 @@ private fun queryDisplayName(context: Context, uri: Uri): String = try {
     uri.lastPathSegment ?: "外挂字幕"
 }
 
-/** 画面右上角的已播放时间、电量与系统时间，参考 MX Player 的播放信息显示 */
+/** 左上角的已播放时间 / 总时长，参考 MX Player 的播放信息显示 */
 @Composable
-private fun PlaybackInfoOverlay(positionMs: Long, modifier: Modifier = Modifier) {
+private fun PlaybackTimeInfo(positionMs: Long, durationMs: Long, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x66000000))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = formatDuration(positionMs),
+            color = Color.White,
+            style = MaterialTheme.typography.labelMedium
+        )
+        if (durationMs > 0) {
+            Text(
+                text = "/ ${formatDuration(durationMs)}",
+                color = Color.White.copy(alpha = 0.75f),
+                style = MaterialTheme.typography.labelMedium
+            )
+        }
+    }
+}
+
+/** 右上角的电量与系统时间 */
+@Composable
+private fun DeviceInfoOverlay(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var clock by remember { mutableStateOf("") }
     var battery by remember { mutableIntStateOf(-1) }
@@ -2582,15 +2618,10 @@ private fun PlaybackInfoOverlay(positionMs: Long, modifier: Modifier = Modifier)
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = formatDuration(positionMs),
-            color = Color.White,
-            style = MaterialTheme.typography.labelMedium
-        )
         if (battery >= 0) {
             Text(
                 text = "$battery%",
-                color = Color.White.copy(alpha = 0.85f),
+                color = Color.White,
                 style = MaterialTheme.typography.labelMedium
             )
         }
