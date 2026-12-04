@@ -33,6 +33,7 @@ data class AppSettings(
     val repeatMode: Int = 0, // 0 顺序播放, 1 单曲循环, 2 列表循环
     val shuffleEnabled: Boolean = false, // 随机播放
     val lowPerformanceMode: Boolean = false, // 低性能模式：不加载视频缩略图
+    val showPlaybackInfo: Boolean = false, // 播放画面显示已播放时间、电量与时钟
     val hiddenTabs: Set<String> = emptySet(), // 导航栏中隐藏的分栏（MEDIA / HISTORY / BROWSE / NETWORK）
     val tabOrder: List<String> = TAB_KEYS // 导航栏分栏顺序
 )
@@ -69,6 +70,7 @@ object SettingsRepository {
             repeatMode = sp.getInt("repeat_mode", 0),
             shuffleEnabled = sp.getBoolean("shuffle_enabled", false),
             lowPerformanceMode = sp.getBoolean("low_performance_mode", false),
+            showPlaybackInfo = sp.getBoolean("show_playback_info", false),
             hiddenTabs = sp.getStringSet("hidden_tabs", emptySet())?.toSet() ?: emptySet(),
             tabOrder = sp.getString("tab_order", null)
                 ?.split(',')
@@ -201,6 +203,11 @@ object SettingsRepository {
     fun setLowPerformanceMode(value: Boolean) {
         sp.edit().putBoolean("low_performance_mode", value).apply()
         _state.value = _state.value.copy(lowPerformanceMode = value)
+    }
+
+    fun setShowPlaybackInfo(value: Boolean) {
+        sp.edit().putBoolean("show_playback_info", value).apply()
+        _state.value = _state.value.copy(showPlaybackInfo = value)
     }
 
     /** 控制导航栏分栏的显示与隐藏，key 为 MEDIA / HISTORY / BROWSE / NETWORK */

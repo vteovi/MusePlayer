@@ -225,6 +225,12 @@ fun SettingsScreen(
                 onCheckedChange = SettingsRepository::setShowMediaNotification
             )
             SwitchRow(
+                title = "显示播放信息",
+                subtitle = "播放画面右上角显示已播放时间、电量与系统时间",
+                checked = settings.showPlaybackInfo,
+                onCheckedChange = SettingsRepository::setShowPlaybackInfo
+            )
+            SwitchRow(
                 title = "自动加载同名字幕",
                 subtitle = "自动搜索视频所在目录中的 srt / ass / vtt 字幕；字号与时间偏移可在播放页的字幕面板中调整",
                 checked = settings.autoSubtitles,
