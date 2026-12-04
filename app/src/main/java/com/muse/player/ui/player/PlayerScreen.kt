@@ -1,7 +1,6 @@
 package com.muse.player.ui.player
 
 import android.app.Activity
-import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -2605,27 +2604,17 @@ private fun DeviceInfoOverlay(modifier: Modifier = Modifier) {
     var battery by remember { mutableIntStateOf(-1) }
     var charging by remember { mutableStateOf(false) }
 
-    // 电量与充电状态跟随系统广播，插拔充电器时立即刷新图标
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                battery = batteryPercent(intent)
-                charging = isCharging(intent)
-            }
-        }
-        context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let {
-            battery = batteryPercent(it)
-            charging = isCharging(it)
-        }
-        onDispose { context.unregisterReceiver(receiver) }
-    }
-
+    // 电量与充电状态每 2 秒读取一次系统粘性广播，插拔充电器后图标很快就能更新
     LaunchedEffect(Unit) {
         val format = SimpleDateFormat("HH:mm", Locale.getDefault())
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
         while (true) {
             clock = format.format(Date())
-            // 时钟按分钟变化，10 秒轮询足够且不费电
-            delay(10_000)
+            context.registerReceiver(null, filter)?.let {
+                battery = batteryPercent(it)
+                charging = isCharging(it)
+            }
+            delay(2_000)
         }
     }
     Row(
@@ -2669,10 +2658,10 @@ private fun batteryPercent(intent: Intent): Int {
     return if (level >= 0 && scale > 0) level * 100 / scale else -1
 }
 
-/** 是否正在充电（含充满后仍插着充电器的情况） */
+/** 是否正在充电：已插入电源即视为充电中，个别设备再看充电状态 */
 private fun isCharging(intent: Intent): Boolean {
-    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
-    if (status == BatteryManager.BATTERY_STATUS_CHARGING) return true
     val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
-    return status == BatteryManager.BATTERY_STATUS_FULL && plugged != 0
+    if (plugged != 0) return true
+    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+    return status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
 }
