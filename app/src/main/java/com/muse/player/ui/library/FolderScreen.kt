@@ -17,6 +17,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.runtime.Composable
@@ -34,6 +36,7 @@ import com.muse.player.data.HistoryRepository
 import com.muse.player.data.SettingsRepository
 import com.muse.player.data.VideoItem
 import com.muse.player.ui.player.PlayerLauncher
+import com.muse.player.util.MediaFileOps
 
 /**
  * 文件夹内的视频列表，直接嵌在媒体库分栏中展示（导航栏保持可见），
@@ -111,6 +114,8 @@ fun FolderContent(
     }
 
     var actionVideo by remember { mutableStateOf<VideoItem?>(null) }
+    var renameTarget by remember { mutableStateOf<RenameTarget?>(null) }
+    var deleteTarget by remember { mutableStateOf<DeleteTarget?>(null) }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (settings.gridViewMode) {
@@ -173,14 +178,38 @@ fun FolderContent(
             actions = listOf(
                 MenuAction("播放", Icons.Rounded.PlayArrow) { play(video) },
                 MenuAction("从头播放", Icons.Rounded.Replay) { play(video, fromStart = true) },
+                MenuAction("重命名", Icons.Rounded.Edit) {
+                    renameTarget = RenameTarget(
+                        initialName = video.title,
+                        extension = videoExtension(video),
+                        run = { newName ->
+                            MediaFileOps.renameVideo(context, video, newName + videoExtension(video))
+                        }
+                    )
+                },
                 MenuAction("复制路径", Icons.Rounded.ContentCopy) {
                     val text = video.path ?: video.uri.toString()
                     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     manager?.setPrimaryClip(ClipData.newPlainText("MusePlayer", text))
                     Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                },
+                MenuAction("删除", Icons.Rounded.Delete, destructive = true) {
+                    deleteTarget = DeleteTarget(
+                        message = "删除后无法恢复，确定要删除「${video.title}」吗？",
+                        run = { MediaFileOps.deleteVideo(context, video) }
+                    )
                 }
             ),
             onDismiss = { actionVideo = null }
         )
     }
+
+    MediaEditDialogs(
+        renameTarget = renameTarget,
+        deleteTarget = deleteTarget,
+        onDismissRename = { renameTarget = null },
+        onDismissDelete = { deleteTarget = null },
+        onMessage = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+        onChanged = { viewModel.refresh() }
+    )
 }

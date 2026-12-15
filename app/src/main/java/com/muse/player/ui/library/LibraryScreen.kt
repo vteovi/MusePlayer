@@ -49,7 +49,9 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
@@ -125,11 +127,13 @@ import com.muse.player.data.VideoItem
 import com.muse.player.ui.network.NetworkTab
 import com.muse.player.ui.network.NetworkViewModel
 import com.muse.player.ui.player.PlayerLauncher
+import com.muse.player.util.MediaFileOps
 import com.muse.player.util.MediaPermissions
 import com.muse.player.util.NetworkTitles
 import com.muse.player.util.formatDate
 import com.muse.player.util.formatDuration
 import com.muse.player.util.formatSize
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -153,8 +157,12 @@ fun LibraryScreen(
     var showOverflow by remember { mutableStateOf(false) }
     var showNetworkDialog by remember { mutableStateOf(false) }
     var infoVideo by remember { mutableStateOf<VideoItem?>(null) }
+    var infoFolder by remember { mutableStateOf<FolderItem?>(null) }
     var actionVideo by remember { mutableStateOf<VideoItem?>(null) }
     var actionFolder by remember { mutableStateOf<FolderItem?>(null) }
+    // 重命名 / 删除对话框的操作对象
+    var renameTarget by remember { mutableStateOf<RenameTarget?>(null) }
+    var deleteTarget by remember { mutableStateOf<DeleteTarget?>(null) }
     // 每次回到前台递增，用于重新定位到上次播放的视频
     var resumeTick by remember { mutableIntStateOf(0) }
 
@@ -790,6 +798,8 @@ fun LibraryScreen(
     actionFolder?.let { folder ->
         val videos = viewModel.videosInFolder(folder.bucketId)
         val hidden = folder.bucketId in state.hiddenFolderIds
+        // 文件夹的真实路径取自其中第一个视频，拿不到时重命名/删除不可用
+        val dirPath = remember(videos) { videos.firstOrNull()?.path?.let { File(it).parent } }
         ActionSheet(
             title = folder.name,
             actions = listOf(
@@ -800,11 +810,45 @@ fun LibraryScreen(
                     val shuffled = videos.shuffled()
                     shuffled.firstOrNull()?.let { playVideo(it, shuffled, fromStart = true) }
                 },
+                MenuAction("文件夹信息", Icons.Rounded.Info) {
+                    infoFolder = folder
+                },
+                MenuAction(
+                    label = "重命名文件夹",
+                    icon = Icons.Rounded.Edit,
+                    enabled = dirPath != null
+                ) {
+                    val path = dirPath
+                    if (path != null) {
+                        val paths = videos.mapNotNull { it.path }
+                        renameTarget = RenameTarget(
+                            initialName = folder.name,
+                            extension = "",
+                            run = { newName -> MediaFileOps.renameFolder(context, path, newName, paths) }
+                        )
+                    }
+                },
                 MenuAction(
                     label = if (hidden) "取消隐藏文件夹" else "隐藏文件夹",
                     icon = if (hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff
                 ) {
                     viewModel.toggleFolderHidden(folder.bucketId)
+                },
+                MenuAction(
+                    label = "删除文件夹",
+                    icon = Icons.Rounded.Delete,
+                    enabled = dirPath != null,
+                    destructive = true
+                ) {
+                    val path = dirPath
+                    if (path != null) {
+                        val paths = videos.mapNotNull { it.path }
+                        deleteTarget = DeleteTarget(
+                            message = "将删除「${folder.name}」及其中全部 ${videos.size} 个视频，" +
+                                "包括字幕等文件，且无法恢复。",
+                            run = { MediaFileOps.deleteFolder(context, path, paths) }
+                        )
+                    }
                 }
             ),
             onDismiss = { actionFolder = null }
@@ -824,6 +868,15 @@ fun LibraryScreen(
                 MenuAction("从头播放", Icons.Rounded.Replay) {
                     playVideo(video, queue, fromStart = true)
                 },
+                MenuAction("重命名", Icons.Rounded.Edit) {
+                    renameTarget = RenameTarget(
+                        initialName = video.title,
+                        extension = videoExtension(video),
+                        run = { newName ->
+                            MediaFileOps.renameVideo(context, video, newName + videoExtension(video))
+                        }
+                    )
+                },
                 MenuAction("查看信息", Icons.Rounded.Info) {
                     infoVideo = video
                 },
@@ -842,6 +895,12 @@ fun LibraryScreen(
                     }
                 } else {
                     null
+                },
+                MenuAction("删除", Icons.Rounded.Delete, destructive = true) {
+                    deleteTarget = DeleteTarget(
+                        message = "删除后无法恢复，确定要删除「${video.title}」吗？",
+                        run = { MediaFileOps.deleteVideo(context, video) }
+                    )
                 }
             ),
             onDismiss = { actionVideo = null }
@@ -851,6 +910,20 @@ fun LibraryScreen(
     infoVideo?.let { video ->
         VideoInfoDialog(video = video, onDismiss = { infoVideo = null })
     }
+
+    infoFolder?.let { folder ->
+        val videos = viewModel.videosInFolder(folder.bucketId)
+        FolderInfoDialog(folder = folder, videos = videos, onDismiss = { infoFolder = null })
+    }
+
+    MediaEditDialogs(
+        renameTarget = renameTarget,
+        deleteTarget = deleteTarget,
+        onDismissRename = { renameTarget = null },
+        onDismissDelete = { deleteTarget = null },
+        onMessage = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+        onChanged = { viewModel.refresh() }
+    )
 }
 
 /** 读取剪贴板中的播放地址，非网络链接或读取失败时返回 null */
@@ -1052,6 +1125,57 @@ private fun InfoLine(label: String, value: String) {
             modifier = Modifier.width(72.dp)
         )
         Text(text = value, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun FolderInfoDialog(folder: FolderItem, videos: List<VideoItem>, onDismiss: () -> Unit) {
+    val dirPath = remember(videos) { videos.firstOrNull()?.path?.let { File(it).parent } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = folder.name,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                InfoLine("视频数量", "${videos.size} 个")
+                InfoLine("总大小", formatSize(videos.sumOf { it.size }))
+                InfoLine("总时长", formatDuration(videos.sumOf { it.durationMs }))
+                InfoLine("路径", dirPath ?: "未知")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭")
+            }
+        }
+    )
+}
+
+/** 视频文件的扩展名（含点），重命名时据此保留原格式 */
+internal fun videoExtension(video: VideoItem): String {
+    val name = video.path?.substringAfterLast('/')
+    if (name != null) {
+        val ext = name.substringAfterLast('.', "")
+        if (ext.isNotEmpty() && ext != name) return ".$ext"
+    }
+    return when (video.mimeType) {
+        "video/mp4" -> ".mp4"
+        "video/x-matroska" -> ".mkv"
+        "video/webm" -> ".webm"
+        "video/3gpp" -> ".3gp"
+        "video/quicktime" -> ".mov"
+        "video/x-msvideo" -> ".avi"
+        "video/mp2t" -> ".ts"
+        "video/mpeg" -> ".mpg"
+        else -> ""
     }
 }
 

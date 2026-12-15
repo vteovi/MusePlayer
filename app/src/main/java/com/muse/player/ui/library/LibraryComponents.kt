@@ -1,7 +1,11 @@
 package com.muse.player.ui.library
 
+import android.content.IntentSender
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,23 +24,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,9 +69,12 @@ import com.muse.player.data.VideoItem
 import com.muse.player.data.network.NetworkRepository
 import com.muse.player.data.network.ServerType
 import com.muse.player.ui.theme.MuseBlue
+import com.muse.player.util.MediaOpResult
 import com.muse.player.util.ThumbnailLoader
 import com.muse.player.util.formatDuration
 import com.muse.player.util.formatSize
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 @Composable
 fun VideoThumbnail(video: VideoItem, modifier: Modifier = Modifier) {
@@ -293,6 +309,8 @@ data class MenuAction(
     val label: String,
     val icon: ImageVector,
     val enabled: Boolean = true,
+    // 删除等危险操作用error色显示
+    val destructive: Boolean = false,
     val onClick: () -> Unit
 )
 
@@ -329,10 +347,10 @@ fun ActionSheet(
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val tint = if (action.enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                val tint = when {
+                    !action.enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                    action.destructive -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurface
                 }
                 Icon(action.icon, contentDescription = null, tint = tint)
                 Spacer(Modifier.width(14.dp))
@@ -474,6 +492,155 @@ fun EmptyState(title: String, subtitle: String) {
             subtitle,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/** 重命名目标：视频文件或文件夹，实际执行逻辑由调用方提供 */
+data class RenameTarget(
+    val initialName: String,
+    // 视频保留原扩展名，重命名时只改主文件名；文件夹为空
+    val extension: String,
+    val run: suspend (String) -> MediaOpResult
+)
+
+/** 删除目标，[message] 是确认框中的提示 */
+data class DeleteTarget(
+    val message: String,
+    val run: suspend () -> MediaOpResult
+)
+
+/** 执行文件操作：需要系统授权时先拉起授权对话框，用户同意后自动重试一次 */
+private class MediaOpGate(
+    private val scope: CoroutineScope,
+    private val onMessage: (String) -> Unit,
+    private val onChanged: () -> Unit
+) {
+    var launchConsent: ((IntentSender) -> Unit)? = null
+    private var pendingRetry: (suspend () -> MediaOpResult)? = null
+
+    fun submit(op: suspend () -> MediaOpResult) {
+        scope.launch { handle(op()) }
+    }
+
+    fun onConsentResult(granted: Boolean) {
+        val retry = pendingRetry
+        pendingRetry = null
+        if (granted && retry != null) submit(retry) else onMessage("已取消")
+    }
+
+    private suspend fun handle(result: MediaOpResult) {
+        when (result) {
+            is MediaOpResult.Done -> {
+                onMessage(result.message)
+                onChanged()
+            }
+            is MediaOpResult.Failed -> onMessage(result.message)
+            is MediaOpResult.NeedConsent -> {
+                val launch = launchConsent
+                if (launch == null) {
+                    onMessage("无法请求文件访问授权")
+                } else {
+                    pendingRetry = result.retry
+                    launch(result.sender)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 长按视频 / 文件夹后的重命名与删除对话框，媒体库与文件夹页共用。
+ * 成功后回调 [onChanged]，由调用方刷新列表。
+ */
+@Composable
+fun MediaEditDialogs(
+    renameTarget: RenameTarget?,
+    deleteTarget: DeleteTarget?,
+    onDismissRename: () -> Unit,
+    onDismissDelete: () -> Unit,
+    onMessage: (String) -> Unit,
+    onChanged: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val gate = remember { MediaOpGate(scope, onMessage, onChanged) }
+    val consentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        gate.onConsentResult(result.resultCode == android.app.Activity.RESULT_OK)
+    }
+    SideEffect {
+        gate.launchConsent = { sender ->
+            try {
+                consentLauncher.launch(IntentSenderRequest.Builder(sender).build())
+            } catch (e: Exception) {
+                onMessage("无法打开系统授权窗口：${e.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    renameTarget?.let { target ->
+        var name by remember(target) { mutableStateOf(target.initialName) }
+        val trimmed = name.trim()
+        AlertDialog(
+            onDismissRequest = onDismissRename,
+            title = { Text("重命名") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+                    )
+                    if (target.extension.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "扩展名 ${target.extension} 保持不变",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = trimmed.isNotEmpty() && trimmed != target.initialName,
+                    onClick = {
+                        onDismissRename()
+                        gate.submit { target.run(trimmed) }
+                    }
+                ) {
+                    Text("确定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissRename) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = onDismissDelete,
+            title = { Text("删除") },
+            text = { Text(target.message) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDismissDelete()
+                    gate.submit(target.run)
+                }) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissDelete) {
+                    Text("取消")
+                }
+            }
         )
     }
 }
